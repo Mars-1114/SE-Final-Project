@@ -149,13 +149,13 @@ You **MUST** consider the user input before proceeding (if not empty).
 6. Execute implementation following the task plan:
    - **Phase-by-phase execution**: Complete each phase before moving to the next
    - **Respect dependencies**: Run sequential tasks in order, parallel tasks [P] can run together
-   - **Follow TDD approach**: Execute test tasks before their corresponding implementation tasks
+   - Execute required test tasks and implementation tasks in dependency order; test-first development is optional
    - **File-based coordination**: Tasks affecting the same files must run sequentially
    - **Validation checkpoints**: Verify each phase completion before proceeding
 
 7. Implementation execution rules:
    - **Setup first**: Initialize project structure, dependencies, configuration
-   - **Tests before code**: If you need to write tests for contracts, entities, and integration scenarios
+   - **Required coverage**: Ensure every feature has at least one test and every identified edge case has a test
    - **Core development**: Implement models, services, CLI commands, endpoints
    - **Integration work**: Database connections, middleware, logging, external services
    - **Polish and validation**: Unit tests, performance optimization, documentation
@@ -171,6 +171,7 @@ You **MUST** consider the user input before proceeding (if not empty).
 9. Completion validation:
    - Verify all required tasks are completed
    - Check that implemented features match the original specification
+   - Validate that the final implementation is consistent with the PlantUML diagrams in `./diagrams/`
    - Validate that tests pass and coverage meets requirements
    - Confirm the implementation follows the technical plan
 
@@ -213,11 +214,12 @@ Check if `.specify/extensions.yml` exists in the project root.
 
 ## Completion Report
 
-Report final status with summary of completed work.
+Report final status with a summary of completed work, the exact test command(s) run, and each command's result. Confirm that every feature has at least one passing test, every identified edge case is covered, and the final implementation is consistent with the PlantUML diagrams. If a test could not run or failed, state that clearly with the reason or result.
 
 ## Done When
 
 - [ ] All tasks in tasks.md completed and marked `[X]`
 - [ ] Implementation validated against specification, plan, and test coverage
+- [ ] Completion report includes exact test command(s) and result(s), including any unrun or failing tests
 - [ ] Extension hooks dispatched or skipped according to the rules in Mandatory Post-Execution Hooks above
 - [ ] Completion reported to user with summary of completed work

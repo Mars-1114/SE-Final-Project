@@ -38,9 +38,17 @@
 
 ## Constitution Check
 
-*GATE: Must pass before Phase 0 research. Re-check after Phase 1 design.*
+*GATE: Record PASS, FAIL, or N/A with evidence for each item. Resolve all FAIL items
+before Phase 0 research, then re-check after Phase 1 design. Explain any N/A.*
 
-[Gates determined based on constitution file]
+- **MVP scope — [PASS/FAIL/N/A]**: Only explicitly accepted requirements are included. Evidence: [evidence]
+- **Input validation — [PASS/FAIL/N/A]**: Every applicable user input has validation rules, boundary behavior, and a clear error message. Evidence: [evidence]
+- **Interface language — [PASS/FAIL/N/A]**: User-facing interface text uses Traditional Chinese and Taiwan usage. Evidence or N/A reason: [evidence]
+- **Sensitive data — [PASS/FAIL/N/A]**: Secrets are kept out of source code and logs and use environment variables or an appropriate secure store. Evidence or N/A reason: [evidence]
+- **Diagram blueprint — [PASS/FAIL/N/A]**: PlantUML component, class, and sequence diagrams and their PNG renders exist in `./diagrams/` and are used as the primary architecture blueprints. Evidence: [evidence]
+- **Test coverage — [PASS/FAIL/N/A]**: Every feature has at least one test case, and tests cover every identified edge case. Evidence: [evidence]
+- **Test reporting — [PASS/FAIL/N/A]**: The plan identifies how to run the tests so the completion report can state exact commands and results. Evidence: [evidence]
+- **Proportionate complexity — [PASS/FAIL/N/A]**: Design choices are justified by documented requirements. Evidence: [evidence]
 
 ## Project Structure
 

@@ -138,7 +138,11 @@ Given that feature description, do this:
     7. Identify Key Entities (if data involved)
     8. Return: SUCCESS (spec ready for planning)
 
+   Apply all MUST requirements from the project constitution. In particular, keep scope to the accepted MVP; define validation and clear errors for each user-input field; specify Traditional Chinese and Taiwan usage for user-facing interfaces; document sensitive-data handling; and include at least one test case per feature plus a case for every identified edge case in the Verification Plan. State when a constraint does not apply and why.
+
 6. Write the specification to SPEC_FILE using the template structure, replacing placeholders with concrete details derived from the feature description (arguments) while preserving section order and headings.
+
+   Create or update PlantUML source files for a component diagram, class diagram, and sequence diagram in `./diagrams/`. Then render all `.puml` files to PNG with the PlantUML CLI (`java -jar plantuml.jar "./diagrams/*.puml"`) and save the PNG files in `./diagrams/`.
 
 7. **Specification Quality Validation**: After writing the initial spec, validate it against quality criteria:
 
@@ -168,6 +172,12 @@ Given that feature description, do this:
       - [ ] Edge cases are identified
       - [ ] Scope is clearly bounded
       - [ ] Dependencies and assumptions identified
+      - [ ] Scope contains no unrequested features and identifies the MVP
+      - [ ] Every user-input field has validation rules and clear invalid-input behavior
+      - [ ] User-facing interface language follows Traditional Chinese and Taiwan usage, when applicable
+      - [ ] Sensitive-data handling prevents hard-coding and logging, when applicable
+      - [ ] Verification Plan covers every feature and every identified edge case
+      - [ ] PlantUML component, class, and sequence diagrams and their PNG renders are present in `./diagrams/`
 
       ## Feature Readiness
 
@@ -273,6 +283,7 @@ Report completion to the user with:
 - `SPECIFY_FEATURE_DIRECTORY` — the feature directory path
 - `SPEC_FILE` — the spec file path
 - Checklist results summary
+- Paths to the PlantUML source and rendered diagrams in `./diagrams/`
 - Readiness for the next phase (`/speckit-clarify` or `/speckit-plan`)
 
 **NOTE:** Branch creation is handled by the `before_specify` hook (git extension). Spec directory and file creation are always handled by this core command.

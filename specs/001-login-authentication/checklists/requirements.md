@@ -21,10 +21,13 @@
 - [x] Empty, invalid, concurrent, superseded-session, and failed-takeover edge cases are identified.
 - [x] The MVP scope excludes account provisioning, group management, and other quiz features.
 - [x] Account and password validation rules and error behavior are defined.
+- [x] JSON 帳號資料欄位、固定測試資料組成與重啟後持久性已定義。
+- [x] 使用者指定的 Vite、React、TypeScript、Node.js、Tailwind CSS、Vitest 與 localhost 限制已記錄。
 - [x] User-facing text is specified in Traditional Chinese and Taiwan usage.
 - [x] Password and credential handling follows project security requirements.
 - [x] The Verification Plan maps at least one test case to the feature and every identified edge case.
 - [x] PlantUML component, class, and sequence diagram files and PNG renders are present in `./diagrams/`.
+- [x] 測試案例涵蓋固定測試帳號資料及伺服器重新啟動後的持久性。
 
 ## Feature Readiness
 

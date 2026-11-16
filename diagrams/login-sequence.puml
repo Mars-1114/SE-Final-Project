@@ -1,0 +1,40 @@
+@startuml
+title Login Authentication - Sequence Diagram
+
+actor User
+participant "Login Page" as LoginPage
+participant "Authentication Service" as AuthService
+database "Account and Group Data" as IdentityData
+database "Active Session Registry" as SessionRegistry
+participant "Role Interface Selector" as InterfaceSelector
+participant "Previous Login Page" as PreviousPage
+
+User -> LoginPage : Submit account and password
+LoginPage -> AuthService : Authenticate credentials
+AuthService -> IdentityData : Verify credentials and resolve role/group
+
+alt Credentials are invalid
+  IdentityData --> AuthService : No valid identity
+  AuthService --> LoginPage : Generic login error
+  note over SessionRegistry
+    A failed login does not replace
+    an existing active session.
+  end note
+else Credentials are valid
+  IdentityData --> AuthService : Account, role, and assigned group
+  AuthService -> SessionRegistry : Replace session for account/group login key
+  opt A session already exists
+    SessionRegistry -> PreviousPage : Revoke session and force sign-out
+  end
+  SessionRegistry --> AuthService : New session is active
+  AuthService -> InterfaceSelector : Resolve interface for role
+  InterfaceSelector --> LoginPage : Teacher or student interface
+  LoginPage --> User : Show authenticated interface
+
+  User -> LoginPage : Refresh page
+  LoginPage -> SessionRegistry : Validate current session
+  SessionRegistry --> LoginPage : Session remains active
+  LoginPage --> User : Restore same identity and interface
+end
+
+@enduml

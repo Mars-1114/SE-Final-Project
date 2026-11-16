@@ -1,0 +1,28 @@
+@startuml
+title Login Authentication - Component Diagram
+left to right direction
+
+actor User
+component "Login Page" as LoginPage
+component "Authentication Service" as AuthService
+database "Provisioned Account and Group Data" as IdentityData
+database "Active Session Registry" as SessionRegistry
+component "Role Interface Selector" as InterfaceSelector
+component "Teacher Interface" as TeacherInterface
+component "Student Interface" as StudentInterface
+
+User --> LoginPage
+LoginPage --> AuthService : Submit credentials
+AuthService --> IdentityData : Verify credentials and resolve role/group
+AuthService --> SessionRegistry : Replace active session for login key
+AuthService --> InterfaceSelector : Authenticated identity
+InterfaceSelector --> TeacherInterface : Teacher role
+InterfaceSelector --> StudentInterface : Student role and assigned group
+
+note right of SessionRegistry
+  One active session per teacher account
+  and per student group.
+  A newer successful login revokes the prior session.
+end note
+
+@enduml

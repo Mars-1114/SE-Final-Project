@@ -1,0 +1,45 @@
+@startuml
+title Login Authentication - Class Diagram
+
+enum Role {
+  Teacher
+  Student
+}
+
+class Account {
+  accountId
+  passwordHash
+  role
+}
+
+class TeacherAccount
+class StudentAccount
+class StudentGroup {
+  groupId
+}
+class ActiveSession {
+  sessionId
+  loginKey
+  createdAt
+  isActive
+}
+
+Account <|-- TeacherAccount
+Account <|-- StudentAccount
+Account --> Role
+StudentAccount "1..*" --> "1" StudentGroup : assigned before activity
+ActiveSession "*" --> "1" Account : authenticated account
+ActiveSession "*" --> "0..1" StudentGroup : student login key
+
+note right of TeacherAccount
+  Exactly one teacher account
+  is configured for the system.
+end note
+
+note bottom of ActiveSession
+  At most one active session per teacher account
+  or student group. A successful newer login
+  invalidates the previous session.
+end note
+
+@enduml

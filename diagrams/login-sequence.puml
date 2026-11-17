@@ -1,40 +1,67 @@
 @startuml
 title Login Authentication - Sequence Diagram
-
 actor User
-participant "Login Page" as LoginPage
-participant "Authentication Service" as AuthService
-database "Account and Group Data" as IdentityData
-database "Active Session Registry" as SessionRegistry
-participant "Role Interface Selector" as InterfaceSelector
-participant "Previous Login Page" as PreviousPage
-
-User -> LoginPage : Submit account and password
-LoginPage -> AuthService : Authenticate credentials
-AuthService -> IdentityData : Verify credentials and resolve role/group
-
-alt Credentials are invalid
-  IdentityData --> AuthService : No valid identity
-  AuthService --> LoginPage : Generic login error
-  note over SessionRegistry
-    A failed login does not replace
-    an existing active session.
-  end note
-else Credentials are valid
-  IdentityData --> AuthService : Account, role, and assigned group
-  AuthService -> SessionRegistry : Replace session for account/group login key
-  opt A session already exists
-    SessionRegistry -> PreviousPage : Revoke session and force sign-out
-  end
-  SessionRegistry --> AuthService : New session is active
-  AuthService -> InterfaceSelector : Resolve interface for role
-  InterfaceSelector --> LoginPage : Teacher or student interface
-  LoginPage --> User : Show authenticated interface
-
-  User -> LoginPage : Refresh page
-  LoginPage -> SessionRegistry : Validate current session
-  SessionRegistry --> LoginPage : Session remains active
-  LoginPage --> User : Restore same identity and interface
+participant "Login Page" as Page
+participant "PageIdentityManager" as Identity
+participant "Web Locks" as Locks
+participant "Browser Cookie Jar" as Cookies
+participant "Auth Routes" as Routes
+participant "Authentication Service" as Service
+database "Account JSON" as Accounts
+database "Session Registry" as Registry
+participant "Previous Same-Key Page" as Previous
+User -> Page : Open / refresh / resume
+Page -> Identity : Gate authenticated UI; acquire page ID
+Identity -> Locks : Exclusive auth-page:<pageId>, ifAvailable
+alt Copied ID is already owned
+  Identity -> Identity : Rotate UUID; retry up to three IDs
 end
-
+alt Web Locks unavailable or all lock attempts fail
+  Identity --> Page : Fail closed; Traditional Chinese error
+else Lock owned
+  Page -> Routes : GET /session, X-Page-Id + automatic cookies
+  Routes -> Routes : Select only auth_session_<pageId>
+  Routes -> Registry : Check secret, page binding, expiry, active key
+  alt Selected session is active
+    Registry --> Routes : Safe identity
+    Routes --> Page : Restore role/group UI
+  else Missing, replaced, expired, or mismatched
+    Routes --> Page : Reject; no cookie deletion; show login
+    User -> Page : Submit account/password (one pending request per page)
+    Page -> Routes : POST /login with locked pageId
+    Routes -> Service : Validate submitted credentials
+    Service -> Accounts : Verify credentials
+    alt Invalid credentials
+      Service --> Routes : Invalid credentials
+      Routes --> Page : Generic error; no session/cookie changes
+    else Valid credentials
+      Service -> Registry : Atomic same-key replacement
+      opt Previous same-key session exists
+        Registry -> Previous : SSE session-revoked; close stream
+        Previous -> Previous : Gate UI; show login; leave cookies unchanged
+      end
+      Registry --> Service : New active session
+      Service --> Routes : New session ID and safe identity
+      Routes -> Cookies : Set auth_session_<pageId>; leave other page cookies unchanged
+      Routes --> Page : Safe identity; show role/group UI
+    end
+  end
+  opt Page is authenticated
+  Page -> Routes : EventSource /events?pageId=<pageId> + cookies
+  Routes -> Registry : Exact cookie selection + session validation
+  Registry --> Page : SSE revoke/expiry for matching session only
+  note over Cookies,Registry
+    Different pages set distinct cookie names even if responses arrive out of order.
+    Teacher / G01 / G02 remain independent; same-key latest accepted login wins.
+  end note
+  end
+  User -> Page : Navigate away / pagehide
+  Page -> Page : Gate UI/actions; close EventSource
+  Page -> Identity : Release lock
+  note over Page,Locks
+    On pageshow or visibility resume, repeat lock acquisition and session validation
+    before restoring authenticated UI or allowing protected requests.
+    Unexpected SSE disconnect also triggers session revalidation.
+  end note
+end
 @enduml

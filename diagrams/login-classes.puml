@@ -1,45 +1,69 @@
 @startuml
 title Login Authentication - Class Diagram
-
 enum Role {
-  Teacher
-  Student
+  teacher
+  student
 }
-
 class Account {
-  accountId
+  id
+  name
   passwordHash
   role
+  groupId
 }
-
-class TeacherAccount
-class StudentAccount
 class StudentGroup {
   groupId
 }
 class ActiveSession {
   sessionId
   loginKey
+  accountId
+  pageId
   createdAt
-  isActive
+  expiresAt
+  state: active | replaced | expired
 }
-
-Account <|-- TeacherAccount
-Account <|-- StudentAccount
+class SessionRegistry {
+  replace(loginKey, accountId, pageId)
+  validate(sessionId, pageId)
+  publishRevocationOrExpiry()
+}
+class PageIdentityManager {
+  pageId: canonical lowercase UUID
+  acquireExclusiveLock()
+  rotateOnContention()
+  releaseOnPagehide()
+  revalidateBeforeResume()
+}
+class AuthRoutes {
+  login()
+  restore()
+  events()
+}
+class PageCookieSelector {
+  name(pageId): auth_session_<pageId>
+  selectExactCookie(pageId)
+  rejectInvalidOrDuplicateSelector()
+}
 Account --> Role
-StudentAccount "1..*" --> "1" StudentGroup : assigned before activity
-ActiveSession "*" --> "1" Account : authenticated account
-ActiveSession "*" --> "0..1" StudentGroup : student login key
-
-note right of TeacherAccount
-  Exactly one teacher account
-  is configured for the system.
+Account "0..*" --> "0..1" StudentGroup : preassigned student group
+SessionRegistry "1" o-- "0..*" ActiveSession
+ActiveSession "*" --> "1" Account
+AuthRoutes --> PageCookieSelector
+AuthRoutes --> SessionRegistry
+PageIdentityManager ..> AuthRoutes : Locked page ID + automatic cookies
+note right of Account
+Exactly one teacher; teacher groupId is null.
+Student accounts require an assigned group.
 end note
-
-note bottom of ActiveSession
-  At most one active session per teacher account
-  or student group. A successful newer login
-  invalidates the previous session.
+note bottom of PageCookieSelector
+HttpOnly / SameSite=Lax / Path=/ / host-only.
+Never fall back to another page cookie.
+No cookie changes on errors or failed login.
 end note
-
+note bottom of SessionRegistry
+Atomic replacement per teacher account / student group.
+Different keys stay active, even in the same browser.
+Eight-hour absolute expiry; restart drops sessions.
+end note
 @enduml

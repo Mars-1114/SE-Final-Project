@@ -1,28 +1,46 @@
 @startuml
 title Login Authentication - Component Diagram
 left to right direction
-
 actor User
-component "Login Page" as LoginPage
-component "Authentication Service" as AuthService
-database "Provisioned Account and Group Data" as IdentityData
-database "Active Session Registry" as SessionRegistry
-component "Role Interface Selector" as InterfaceSelector
-component "Teacher Interface" as TeacherInterface
-component "Student Interface" as StudentInterface
-
-User --> LoginPage
-LoginPage --> AuthService : Submit credentials
-AuthService --> IdentityData : Verify credentials and resolve role/group
-AuthService --> SessionRegistry : Replace active session for login key
-AuthService --> InterfaceSelector : Authenticated identity
-InterfaceSelector --> TeacherInterface : Teacher role
-InterfaceSelector --> StudentInterface : Student role and assigned group
-
-note right of SessionRegistry
-  One active session per teacher account
-  and per student group.
-  A newer successful login revokes the prior session.
+package "Browser (shared cookie jar)" {
+  component "Login Page / Authenticated UI" as UI
+  component "PageIdentityManager" as PageIdentity
+  component "Web Locks / sessionStorage" as Locks
+  component "Auth API Client / EventSource" as Client
+  database "HttpOnly Cookies\nauth_session_<pageId>" as Cookies
+  component "Role Interface Selector" as Selector
+  component "Teacher Interface" as Teacher
+  component "Student Interface" as Student
+}
+package "Node API (localhost)" {
+  component "Authentication Routes\nexact page-named cookie selection" as Routes
+  component "Authentication Service" as Service
+  database "Provisioned Account and Group Data\naccounts.json" as Accounts
+  database "Active Session Registry" as Registry
+}
+User --> UI
+UI --> PageIdentity : Acquire / confirm ownership
+PageIdentity --> Locks : Exclusive auth-page:<pageId>
+UI --> Client : Only after lock acquisition
+Client --> Routes : Login / restore / SSE\npage ID + automatic cookies
+Cookies --> Routes : Select auth_session_<pageId> only
+Routes --> Cookies : Set requesting page cookie\nleave other page cookies unchanged
+Routes --> Service : Validate credentials
+Service --> Accounts : Verify salted password hash
+Service --> Registry : Atomic same-key replacement
+Routes --> Registry : Check secret, binding, expiry, active key
+Registry --> Client : SSE revoke / expiry for affected page
+Client --> Selector : Validated safe identity
+Selector --> Teacher
+Selector --> Student : Assigned group
+note bottom of Registry
+One active session per teacher account or student group.
+Different keys coexist in one browser.
+No fallback to another page cookie.
 end note
-
+note bottom of PageIdentity
+On pagehide: gate UI, close SSE, release lock.
+On resume: acquire lock, revalidate, then show UI.
+Copied page ID contention: rotate UUID or fail closed.
+end note
 @enduml

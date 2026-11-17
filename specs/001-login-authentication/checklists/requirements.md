@@ -28,6 +28,12 @@
 - [x] The Verification Plan maps at least one test case to the feature and every identified edge case.
 - [x] PlantUML component, class, and sequence diagram files and PNG renders are present in `./diagrams/`.
 - [x] 測試案例涵蓋固定測試帳號資料及伺服器重新啟動後的持久性。
+- [x] 測試案例涵蓋瀏覽器複製分頁識別碼時的碰撞處理。
+- [x] 測試案例涵蓋頁面從背景或 BFCache 恢復時重新取得分頁識別鎖及重新驗證登入。
+- [x] 登入取代透過伺服器推送事件通知，與時序圖的舊頁即時登出流程一致。
+
+- [x] 規格包含憲章 1.1.0 所有適用原則的逐項核對及驗證關卡。
+- [x] FR-012、EC-09、TC-14 定義同一瀏覽器不同登入識別的隔離、重新整理及事件串流重連；並行登入包含回應抵達順序顛倒的驗證。
 
 ## Feature Readiness
 

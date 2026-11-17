@@ -1,0 +1,9 @@
+node_modules/
+dist/
+build/
+coverage/
+*.log
+.env*
+!.env.example
+data/accounts.json
+data/accounts.json.*.tmp

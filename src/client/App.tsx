@@ -128,11 +128,11 @@ export default function App() {
   const renderGeneration = restoreGeneration.current;
 
   return (
-    <main className="relative min-h-screen overflow-hidden bg-[#f4f0e8] px-4 py-6 text-[#20312e] sm:px-8 sm:py-10">
+    <main className="relative h-dvh min-h-0 overflow-hidden bg-[#f4f0e8] px-4 py-3 text-[#20312e] sm:px-8 sm:py-4 lg:py-5">
       <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full bg-[#dfe9df] blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-20 h-96 w-96 rounded-full bg-[#f0dfcb] blur-3xl" />
 
-      <div className="relative mx-auto flex min-h-[calc(100vh-3rem)] max-w-6xl flex-col">
+      <div className="relative mx-auto grid h-full min-h-0 w-full max-w-6xl grid-rows-[auto_minmax(0,1fr)_auto]">
         <header className="flex items-center justify-between py-2">
           <a href="/" className="flex items-center gap-3 text-inherit no-underline" aria-label="課堂登入首頁">
             <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-[#244c3c] text-white shadow-sm">
@@ -145,90 +145,99 @@ export default function App() {
               <span className="block text-[10px] font-semibold tracking-[0.2em] text-[#7d8980]">課堂登入</span>
             </span>
           </a>
-          <span className="hidden rounded-full border border-[#d8ded6] bg-white/60 px-4 py-2 text-xs font-semibold text-[#728078] sm:inline-flex">
+          <span className="inline-flex shrink-0 whitespace-nowrap rounded-full border border-[#d8ded6] bg-white/60 px-2.5 py-1.5 text-[10px] font-semibold text-[#728078] sm:px-4 sm:py-2 sm:text-xs">
             本機安全登入
           </span>
         </header>
 
-        <div className="grid flex-1 items-center gap-10 py-10 lg:grid-cols-[1.05fr_0.95fr] lg:gap-16">
-          <section className="mx-auto w-full max-w-xl">
-            {view.kind === "checking" ? (
-              <div role="status" className="rounded-[28px] border border-[#e3e8e0] bg-white p-10 text-center shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
-                <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-[#dce6de] border-t-[#315c4b]" />
-                <p className="text-sm font-semibold text-[#65736b]">正在確認分頁登入狀態…</p>
-              </div>
-            ) : view.kind === "blocked" ? (
-              <div role="alert" className="rounded-[28px] border border-[#f0cbbd] bg-white p-8 shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
-                <h1 className="text-2xl font-bold">無法安全確認分頁</h1>
-                <p className="mt-4 text-sm leading-7 text-[#65736b]">{view.message}</p>
-                <button onClick={() => void restore()} className="mt-6 rounded-xl bg-[#244c3c] px-5 py-3 text-sm font-bold text-white hover:bg-[#1b3e30]">
-                  重新確認
-                </button>
-              </div>
-            ) : view.kind === "authenticated" ? (
-              view.identity.role === "teacher" ? (
-                <TeacherPage identity={view.identity} />
-              ) : (
-                <StudentPage identity={view.identity} />
-              )
-            ) : (
-              <section className="rounded-[28px] border border-[#e3e8e0] bg-white p-7 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:p-10">
-                <div className="mb-7 inline-flex items-center gap-2 rounded-full bg-[#edf4ed] px-3.5 py-2 text-xs font-bold text-[#44624e]">
-                  <span className="h-1.5 w-1.5 rounded-full bg-[#739b71]" />
-                  登入後進入專屬課堂空間
-                </div>
-                <h1 className="text-[2.1rem] font-extrabold leading-tight tracking-[-0.04em] text-[#20312e] sm:text-[2.7rem]">
-                  準備好了嗎？<br />
-                  <span className="text-[#62816c]">從這裡開始今天的課堂。</span>
-                </h1>
-                <p className="mb-8 mt-4 text-sm leading-7 text-[#758078]">
-                  請輸入課堂提供的帳號資料。系統會自動辨識教師或學生身分，並帶入既有組別。
-                </p>
-                {view.message ? (
-                  <p role="status" className="mb-5 rounded-lg bg-[#f4f6f2] px-3 py-2.5 text-sm text-[#52665a]">
-                    {view.message}
-                  </p>
-                ) : null}
-                <LoginForm
-                  pageId={view.pageId}
-                  onAuthenticated={() =>
-                    handleAuthenticated(view.pageId, renderGeneration)
-                  }
-                />
+        <div className="min-h-0 min-w-0 py-2">
+          <div
+            aria-label="課堂登入與介紹內容"
+            className="layout-scroll-region flex h-full min-h-0 min-w-0 flex-col overflow-auto overscroll-contain px-1 py-2"
+            role="region"
+            tabIndex={0}
+          >
+            <div className="my-auto grid min-w-0 grid-cols-1 items-center gap-6 py-2 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12">
+              <section className="mx-auto w-full max-w-xl">
+                {view.kind === "checking" ? (
+                  <div role="status" className="rounded-[28px] border border-[#e3e8e0] bg-white p-10 text-center shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
+                    <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-[#dce6de] border-t-[#315c4b]" />
+                    <p className="text-sm font-semibold text-[#65736b]">正在確認分頁登入狀態…</p>
+                  </div>
+                ) : view.kind === "blocked" ? (
+                  <div role="alert" className="rounded-[28px] border border-[#f0cbbd] bg-white p-8 shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
+                    <h1 className="text-2xl font-bold">無法安全確認分頁</h1>
+                    <p className="mt-4 text-sm leading-7 text-[#65736b]">{view.message}</p>
+                    <button onClick={() => void restore()} className="mt-6 rounded-xl bg-[#244c3c] px-5 py-3 text-sm font-bold text-white hover:bg-[#1b3e30]">
+                      重新確認
+                    </button>
+                  </div>
+                ) : view.kind === "authenticated" ? (
+                  view.identity.role === "teacher" ? (
+                    <TeacherPage identity={view.identity} />
+                  ) : (
+                    <StudentPage identity={view.identity} />
+                  )
+                ) : (
+                  <section className="rounded-[28px] border border-[#e3e8e0] bg-white p-7 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:p-10">
+                    <div className="mb-7 inline-flex items-center gap-2 rounded-full bg-[#edf4ed] px-3.5 py-2 text-xs font-bold text-[#44624e]">
+                      <span className="h-1.5 w-1.5 rounded-full bg-[#739b71]" />
+                      登入後進入專屬課堂空間
+                    </div>
+                    <h1 className="text-[2.1rem] font-extrabold leading-tight tracking-[-0.04em] text-[#20312e] sm:text-[2.7rem]">
+                      準備好了嗎？<br />
+                      <span className="text-[#62816c]">從這裡開始今天的課堂。</span>
+                    </h1>
+                    <p className="mb-8 mt-4 text-sm leading-7 text-[#758078]">
+                      請輸入課堂提供的帳號資料。系統會自動辨識教師或學生身分，並帶入既有組別。
+                    </p>
+                    {view.message ? (
+                      <p role="status" className="mb-5 rounded-lg bg-[#f4f6f2] px-3 py-2.5 text-sm text-[#52665a]">
+                        {view.message}
+                      </p>
+                    ) : null}
+                    <LoginForm
+                      pageId={view.pageId}
+                      onAuthenticated={() =>
+                        handleAuthenticated(view.pageId, renderGeneration)
+                      }
+                    />
+                  </section>
+                )}
               </section>
-            )}
-          </section>
 
-          <aside className="mx-auto hidden w-full max-w-md lg:block">
-            <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)]">
-              <div aria-hidden="true" className="absolute -right-14 -top-16 h-52 w-52 rounded-full border border-white/10" />
-              <div aria-hidden="true" className="absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/10" />
-              <div className="relative">
-                <p className="text-xs font-bold tracking-[0.22em] text-[#bed0bf]">一起學習</p>
-                <h2 className="mt-5 text-3xl font-bold leading-snug tracking-tight">每個人都有<br />自己的課堂位置。</h2>
-                <p className="mt-4 text-sm leading-7 text-[#cfddd0]">
-                  登入後會依照預先設定的身分與組別進入對應空間，讓課堂活動順利開始。
-                </p>
-                <div className="mt-9 space-y-3">
-                  <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">01</span>
-                    <span className="text-sm font-semibold">使用課堂帳號登入</span>
-                  </div>
-                  <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">02</span>
-                    <span className="text-sm font-semibold">系統辨識身分與組別</span>
-                  </div>
-                  <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">03</span>
-                    <span className="text-sm font-semibold">安全返回你的課堂介面</span>
+              <aside className="mx-auto w-full max-w-md">
+                <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)]">
+                  <div aria-hidden="true" className="absolute -right-14 -top-16 h-52 w-52 rounded-full border border-white/10" />
+                  <div aria-hidden="true" className="absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/10" />
+                  <div className="relative">
+                    <p className="text-xs font-bold tracking-[0.22em] text-[#bed0bf]">一起學習</p>
+                    <h2 className="mt-5 text-3xl font-bold leading-snug tracking-tight">每個人都有<br />自己的課堂位置。</h2>
+                    <p className="mt-4 text-sm leading-7 text-[#cfddd0]">
+                      登入後會依照預先設定的身分與組別進入對應空間，讓課堂活動順利開始。
+                    </p>
+                    <div className="mt-9 space-y-3">
+                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">01</span>
+                        <span className="text-sm font-semibold">使用課堂帳號登入</span>
+                      </div>
+                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">02</span>
+                        <span className="text-sm font-semibold">系統辨識身分與組別</span>
+                      </div>
+                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">03</span>
+                        <span className="text-sm font-semibold">安全返回你的課堂介面</span>
+                      </div>
+                    </div>
                   </div>
                 </div>
-              </div>
+              </aside>
             </div>
-          </aside>
+          </div>
         </div>
 
-        <footer className="flex flex-col gap-2 border-t border-[#dfe4dc] py-5 text-xs text-[#879189] sm:flex-row sm:items-center sm:justify-between">
+        <footer className="flex flex-col gap-2 border-t border-[#dfe4dc] py-2 text-xs text-[#879189] sm:flex-row sm:items-center sm:justify-between sm:py-3">
           <span>課堂登入系統 · 僅供本機課堂活動使用</span>
           <span>請勿使用個人或重複使用的密碼</span>
         </footer>

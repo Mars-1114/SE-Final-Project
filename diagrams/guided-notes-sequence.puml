@@ -26,7 +26,7 @@ else Valid teacher and source link
       Manager --> UI : Located format errors; no changes
     else Validated document
       Manager --> UI : Show default name and validated question count
-      opt Teacher chooses to confirm
+      alt Teacher chooses to confirm
         Teacher -> UI : Confirm default or edited name
         UI -> Manager : Submit name for the validated snapshot
         Manager -> Auth : Recheck active teacher before accepting save
@@ -44,6 +44,9 @@ else Valid teacher and source link
             Manager --> UI : Show current note or retry error
           end
         end
+      else Teacher reloads or leaves before confirming
+        UI -> UI : Discard the pending preview and draft name
+        note right of UI : A new validation is required on return.
       end
     end
   end
@@ -83,6 +86,8 @@ Only one current note is retained.
 Confirmation saves the validated snapshot without rereading the source.
 Block rename, overwrite, and deletion while a current activity uses it.
 Activity completion does not group Guided Notes.
+The interface fits the four target viewports without page-level scrolling.
+Overflow remains reachable in operable internal regions; no content is hidden or clipped.
 Activity creation and execution are outside this feature.
 end note
 @enduml

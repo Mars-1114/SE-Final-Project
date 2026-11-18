@@ -6,7 +6,7 @@ interface TeacherPageProps {
 
 export default function TeacherPage({ identity }: TeacherPageProps) {
   return (
-    <section className="rounded-[28px] border border-[#e3e8e0] bg-white p-7 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:p-10">
+    <section className="min-w-0 rounded-[28px] border border-[#e3e8e0] bg-white p-7 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:p-10">
       <div className="mb-7 flex h-14 w-14 items-center justify-center rounded-2xl bg-[#e6f0e9] text-[#315c4b]">
         <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7" fill="none" stroke="currentColor" strokeWidth="1.7">
           <path d="M4 19.5V5.8A1.8 1.8 0 0 1 5.8 4H20v14H6.1A2.1 2.1 0 0 0 4 20.1" />

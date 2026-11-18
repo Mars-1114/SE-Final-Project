@@ -34,7 +34,7 @@
 
 **Goal**: Let the fixed teacher and student accounts log in, select the correct Traditional Chinese role interface, persist account data in JSON, preserve valid sessions through refresh, and revoke older sessions for the same teacher or student group.
 
-**Independent Test**: Start the API and Vite app on localhost, initialize the five-record test roster once, and use the quickstart scenarios to verify teacher/student identity, group assignment, field and credential errors, session refresh/replacement, concurrency, and roster persistence after an API restart.
+**Independent Test**: Start the API and Vite app on localhost, initialize the five-record test roster once, and use the quickstart scenarios to verify teacher/student identity, group assignment, field and credential errors, session refresh/replacement, concurrency, roster persistence after an API restart, and TC-15 at all four target viewports and six UI states.
 
 ### Tests for User Story 1 (REQUIRED)
 
@@ -54,7 +54,7 @@
 - [X] T018 [US1] Implement the accessible login form in `src/client/components/LoginForm.tsx` with required account/password validation, masked password input, pending/error states that serialize login submissions within the page, contract messages, and Tailwind CSS classes.
 - [X] T019 [US1] Implement session restoration, authenticated `EventSource` lifecycle, page lifecycle gating, and role selection in `src/client/App.tsx`, `src/client/pages/TeacherPage.tsx`, and `src/client/pages/StudentPage.tsx`; render the assigned group for students, disable authenticated UI/actions and close the stream on `pagehide`, reacquire the page-ID lock and revalidate before restoring after `pageshow` or visibility resume, return only the replaced/expired page to login, and revalidate after an unexpected stream disconnect.
 
-**Checkpoint**: TC-01–TC-14 pass; the user can independently verify the P1 login story with the five fixed accounts and no quiz/account-management features.
+**Checkpoint**: TC-01–TC-14 pass for the original login flow. Phase 6 verifies TC-15 at the four target viewports.
 
 ---
 
@@ -75,6 +75,9 @@ flowchart LR
   Setup["Setup: T001–T004"] --> Foundation["Foundation: T005–T007"]
   Foundation --> US1["US1: T008–T019"]
   US1 --> Polish["Polish: T020–T022"]
+  Polish --> Convergence["Convergence: T023–T026"]
+  Convergence --> Viewport["US1 viewport fit: T027–T029"]
+  Viewport --> Final["Final polish: T030–T031"]
   T005["T005 shared types"] --> T006["T006 JSON account loader"]
   T006 --> T013["T013 fixed roster seeder"]
   T012["T012 password hashing"] --> T013
@@ -86,6 +89,10 @@ flowchart LR
   T016 --> T019["T019 app and role views"]
   T018 --> T019
   T021["T021 checks and quickstart"] --> T022["T022 diagram consistency"]
+  T027["T027 viewport regression test"] --> T029["T029 browser viewport matrix"]
+  T028["T028 viewport layout implementation"] --> T029
+  T029 --> T030["T030 final diagram consistency"]
+  T030 --> T031["T031 final regression checks"]
 ```
 
 ### Phase Dependencies
@@ -93,7 +100,9 @@ flowchart LR
 - **Setup (Phase 1)**: T001 first; then T002–T004 can proceed in parallel. No feature implementation precedes setup.
 - **Foundational (Phase 2)**: Starts after setup. T005 and T007 can proceed in parallel; T006 depends on T005. This phase blocks the user story.
 - **User Story 1 (Phase 3)**: Starts after Phase 2. T008–T011 can be authored in parallel. Implementation foundations T012, T014, and T017 can proceed in parallel; T013 depends on T006 and T012; T015 depends on T006 and T012–T014; T016 depends on T015; T018 depends on T017; T019 depends on T016–T018.
-- **Polish (Phase 4)**: Starts after the user-story checkpoint. T020 may proceed alongside implementation review. T021 runs the documented checks after all code is ready; T022 follows T021 and is the final architecture consistency check after any fixes.
+- **Polish (Phase 4)**: Starts after the user-story checkpoint. T020 may proceed alongside implementation review. T021 runs the documented checks after all code is ready; T022 checks the diagrams for the original implementation.
+- **Convergence (Phase 5)**: T023–T026 record and close the previously identified gaps; these completed tasks precede the viewport follow-up.
+- **User Story 1 viewport follow-up (Phase 6)**: T027 and T028 can proceed in parallel. T029 depends on both and performs the real-browser TC-15 matrix. **Final Polish (Phase 7)**: T030 follows TC-15 and checks the final implementation against all PlantUML diagrams, updating and rendering them if needed. T031 follows T030 and records the final typecheck, test, and build results.
 
 ### User Story Dependencies
 
@@ -117,6 +126,7 @@ flowchart LR
 | TC-12 / EC-07, FR-006 — copied page-ID collision rotates the ID; missing page cookie returns 401 without affecting the original page | T008, T011, T017 |
 | TC-13 / EC-08, FR-006, FR-007 — resumed page reacquires lock and revalidates before access | T008, T011, T017, T019 |
 | TC-14 / EC-09, FR-005, FR-007, FR-012 — shared-browser cookie isolation and reversed response order | T011, T016, T018, T019, T021 |
+| TC-15 / EC-10, FR-013, SC-006 — four target viewports, six UI states, no page-level scrolling, and fully reachable operable internal overflow | T027–T029 |
 
 ### Parallel Opportunities
 
@@ -124,6 +134,7 @@ flowchart LR
 - After T005, T006 (account loader) and T007 (server shell) can be worked in parallel.
 - After foundational work, T008, T009, T010, and T011 target separate test files and can be authored in parallel.
 - During implementation, T012 (password hashing), T014 (session registry), and T017 (client API/page ID) target separate files and can proceed in parallel. T013 follows T012; T015 follows the server foundations; T018 follows T017.
+- For the viewport follow-up, T027 (Vitest UI semantics regression coverage) and T028 (viewport-constrained layout implementation) target separate files and can proceed in parallel; T029 requires both.
 
 ## Parallel Example: User Story 1
 
@@ -146,8 +157,8 @@ Task T017: src/client/api/auth-api.ts and src/client/auth/page-id.ts
 
 1. Complete Phase 1 setup and Phase 2 foundation.
 2. Author the US1 test tasks, then implement the account seeder, Argon2id verifier, session registry, API, and React login/role views.
-3. Verify TC-01–TC-14 and the quickstart scenarios; stop at the P1 checkpoint for the MVP.
-4. Complete the cross-cutting documentation, type/build/test checks, and diagram consistency review.
+3. Verify TC-01–TC-15 and the quickstart scenarios, including the browser matrix of four viewport sizes and six UI states. After the P1 checkpoint passes, continue to T030 and T031 in step 4.
+4. Complete the final diagram consistency review (T030), then rerun the typecheck, full test suite, and build and record the results (T031).
 
 ### Incremental Delivery
 
@@ -157,7 +168,7 @@ The specification contains one user story, so the MVP and complete product scope
 
 - All task rows use the required `- [ ] T### [P?] [US1?] description with file path` format; setup, foundational, and polish tasks intentionally omit a story label.
 - `[P]` is reserved for tasks in separate files that can proceed without incomplete dependencies.
-- Test tasks map to every TC-01–TC-14 case, including all nine identified edge cases.
+- Test tasks map to every TC-01–TC-15 case, including all ten identified edge cases; TC-15 combines a DOM/accessibility regression test with real-browser viewport acceptance.
 - The local shared test password is supplied through `.env.local`; it must never be committed, printed, or logged.
 
 
@@ -169,3 +180,37 @@ The specification contains one user story, so the MVP and complete product scope
 - [X] T024 CRITICAL — Complete client acceptance coverage by mounting App in `tests/unit/client/login.test.tsx` with controlled Web Locks, fetch responses, EventSource, and page lifecycle events: TC-12 must rotate a copied ID, handle session-recovery 401 by rendering login without reusing another page’s identity, and preserve the original page; TC-13 must hide authenticated UI and prevent auth requests until the lock is held and recovery succeeds after pageshow/visibility resume, including lock contention and fail-closed messaging. Extend `tests/unit/client/page-id.test.ts` to test release/reacquisition on the same manager instance and a delayed lock grant after pagehide; verify revoke/expiry and disconnect handling in App. Generate any test passwords at runtime, map assertions to the TC IDs, and record exact test commands/results per Constitution IV; TC-12, TC-13; EC-07, EC-08; T008, T019 (partial).
 - [X] T025 Cancel or invalidate pending page identity acquisition when a page leaves in `src/client/auth/page-id.ts`; immediately release any lock granted to an invalidated acquisition and never mark that acquisition as owned. In `src/client/App.tsx`, check the lifecycle generation and current lock ownership after acquisition and before session-recovery calls, and ignore stale login callbacks after pagehide so they cannot restart recovery or restore authenticated UI. Preserve refresh/resume recovery and prove with the T024 regression cases that a pending acquisition followed by pagehide cannot retain a lock or send a recovery request until a new active-page acquisition begins per EC-08; TC-13; plan: page lifecycle gating; T017, T019 (contradicts).
 - [X] T026 Align the TypeScript dependency in `package.json` and `package-lock.json` with the planned TypeScript 5.x toolchain; resolve any resulting configuration/type incompatibilities without changing accepted application behavior. Run `npm run typecheck`, `npm run test:run`, and `npm run build`, repeat the affected browser acceptance scenarios in `specs/001-login-authentication/quickstart.md`, and report exact results or explicit reasons a check could not run per plan: Language/Version and Testing; T001, T021 (contradicts).
+
+## Phase 6: User Story 1 — Viewport Fit Follow-up (Priority: P1)
+
+**Goal**: Apply Constitution VI to the login, status, and role interfaces so each specified viewport has no page-level scrolling and any overflow remains fully reachable through an operable internal region.
+
+**Independent Test**: Run the viewport regression tests, then follow quickstart TC-15 at 100% zoom for 390×844, 768×1024, 1280×720, and 1280×600 CSS pixels across login, validation/error, checking, blocked, teacher, and student states. Verify document scroll dimensions against the viewport and operate internal overflow with applicable pointer, touch, and keyboard controls; record browser and per-state results.
+
+### Tests for User Story 1 Viewport Fit (REQUIRED)
+
+- [X] T027 [P] [US1] Add Vitest/React Testing Library regression cases in `tests/unit/client/viewport-layout.test.tsx` for TC-15/FR-013/EC-10/SC-006, covering login, validation/error, checking, blocked, teacher, and student states. Submit the login form with a required field empty and verify the validation message and form controls remain accessible within the internal content region. For all states, assert that each internal overflow region has an accessible name and can receive keyboard focus, and that expected labels and controls remain accessible. T029 verifies physical reachability in a real browser.
+
+### Implementation for User Story 1 Viewport Fit
+
+- [X] T028 [P] [US1] Constrain the outer page shell to the viewport and route excess content through a keyboard-operable internal overflow region in `src/client/App.tsx`, `src/client/styles.css`, `src/client/components/LoginForm.tsx`, `src/client/pages/TeacherPage.tsx`, and `src/client/pages/StudentPage.tsx`; preserve all content and controls without hiding or clipping them at the four specified viewport sizes.
+- [X] T029 [US1] Execute the real-browser TC-15 matrix in `specs/001-login-authentication/quickstart.md` for all four target viewport sizes and six UI states, verify no horizontal or vertical document scrolling and fully operable internal overflow, and record browser/version plus each viewport/state result in `specs/001-login-authentication/implementation-report.md`.
+
+**Checkpoint**: TC-15 passes at each specified viewport and UI state; all content remains reachable without page-level scrolling, hiding, or clipping.
+
+## Phase 7: Final Polish & Cross-Cutting Concerns
+
+**Purpose**: Validate the final implementation after the viewport changes against the architecture blueprints and rerun the regression checks.
+
+- [X] T030 Compare the final `src/client/`, `src/server/`, and `src/shared/` implementation with `diagrams/login-components.puml`, `diagrams/login-classes.puml`, and `diagrams/login-sequence.puml`; resolve mismatches, update the PlantUML sources if needed, and regenerate the corresponding PNG diagrams in `diagrams/`.
+
+- [X] T031 After T030, run `npm run typecheck`, `npm run test:run`, and `npm run build` from the repository root. Fix failures and rerun the affected checks. Record the exact commands, results, and any reason a check could not run in `specs/001-login-authentication/implementation-report.md`. Require all three checks to pass before marking the viewport follow-up complete.
+
+## Phase 8: Convergence
+
+- [X] T032 CRITICAL: Keep the “本機安全登入” header text visible and reachable at 390×844 in `src/client/App.tsx`, using responsive wrapping or the existing internal scroll region as needed. Extend `tests/unit/client/viewport-layout.test.tsx` to cover the label and verify actual visibility and reachability in the TC-15 real-browser matrix after adjusting the layout. Preserve zero document scrolling and rerun the T031 checks per Constitution VI, FR-013, EC-10, SC-006, TC-15, and T028–T031 (contradicts).
+- [X] T033 Record the exact Firefox and Opera GX versions used for TC-15 in `specs/001-login-authentication/implementation-report.md`. If the original versions cannot be verified, record the actual versions during the T032 browser rerun and associate the new viewport and state results with those versions per T029 and TC-15 (partial).
+
+## Phase 9: Convergence
+
+- [ ] T034 Complete and document TC-15 verification on the post-T032 layout. Retain the existing 390×844 evidence for header visibility and document scroll, then verify any unrecorded checks at 390×844 and the remaining 768×1024, 1280×720, and 1280×600 viewports across login, validation/error, checking, blocked, teacher, and student states in Firefox and Opera GX. At 100% zoom, confirm the header label is reachable, the outer document does not scroll, and internal overflow is operable by applicable inputs without clipping. Record actual browser versions and each viewport/state result in `specs/001-login-authentication/implementation-report.md`, distinguishing post-fix results from the original matrix, per T029, T032, TC-15, and SC-006 (partial).

@@ -46,7 +46,7 @@ Question "1" *-- "1" SourceLocation : Q position
 AnswerArea "1" *-- "1" SourceLocation : A position
 ValidationResult "1" *-- "0..*" FormatError
 FormatError "1" -- "1" SourceLocation
-GuidedNotes "1" -- "0..*" ActivityUse : guards rename / overwrite / deletion
+GuidedNotes "1" -- "0..*" ActivityUse : guards rename / overwrite / question deletion / deletion
 note bottom of Question
 Number unique across all worksheets in one document.
 Q and A are paired by tag number, not row, column, or sheet position.

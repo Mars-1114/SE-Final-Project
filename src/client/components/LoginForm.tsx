@@ -49,7 +49,7 @@ export default function LoginForm({ pageId, onAuthenticated }: LoginFormProps) {
   }
 
   return (
-    <form className="space-y-5" onSubmit={submit} noValidate>
+    <form className="min-w-0 space-y-5" onSubmit={submit} noValidate>
       <div className="space-y-2">
         <label htmlFor="account-id" className="block text-sm font-semibold text-[#263b36]">
           帳號 ID
@@ -66,7 +66,7 @@ export default function LoginForm({ pageId, onAuthenticated }: LoginFormProps) {
           aria-invalid={Boolean(error && error === AUTH_MESSAGES.emptyAccount)}
           aria-describedby={error ? "login-error" : undefined}
           placeholder="請輸入帳號 ID"
-          className="h-12 w-full rounded-xl border border-[#d9ded7] bg-[#fbfcfa] px-4 text-[15px] text-[#20312e] placeholder:text-[#98a39c] transition focus:border-[#315c4b] focus:bg-white focus:outline-none"
+          className="h-12 w-full min-w-0 rounded-xl border border-[#d9ded7] bg-[#fbfcfa] px-4 text-[15px] text-[#20312e] placeholder:text-[#98a39c] transition focus:border-[#315c4b] focus:bg-white focus:outline-none"
           disabled={pending}
         />
       </div>
@@ -85,7 +85,7 @@ export default function LoginForm({ pageId, onAuthenticated }: LoginFormProps) {
           aria-invalid={Boolean(error && error === AUTH_MESSAGES.emptyPassword)}
           aria-describedby={error ? "login-error" : undefined}
           placeholder="請輸入密碼"
-          className="h-12 w-full rounded-xl border border-[#d9ded7] bg-[#fbfcfa] px-4 text-[15px] text-[#20312e] placeholder:text-[#98a39c] transition focus:border-[#315c4b] focus:bg-white focus:outline-none"
+          className="h-12 w-full min-w-0 rounded-xl border border-[#d9ded7] bg-[#fbfcfa] px-4 text-[15px] text-[#20312e] placeholder:text-[#98a39c] transition focus:border-[#315c4b] focus:bg-white focus:outline-none"
           disabled={pending}
         />
       </div>

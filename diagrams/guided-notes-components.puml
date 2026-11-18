@@ -30,6 +30,9 @@ Commit the validated import snapshot once the teacher confirms its name.
 Source changes do not alter saved copies.
 Successful reimport replaces the current copy; invalid reimport leaves it intact.
 Do not group Guided Notes by activity completion.
+Fit 390x844, 768x1024, 1280x720, and 1280x600 CSS-pixel viewports.
+Avoid page-level scrolling; make overflowing content reachable in operable internal regions.
+Never hide or clip content.
 No activity creation or execution belongs to feature 002.
 end note
 @enduml

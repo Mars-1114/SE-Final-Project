@@ -1,0 +1,64 @@
+@startuml
+title 002 Guided Notes - Conceptual Domain Model
+hide methods
+class TeacherIdentity {
+  accountId
+  validLogin
+}
+class GuidedNotes {
+  identity
+  name: 1..100 characters
+  importedAt
+}
+class SourceReference {
+  GoogleSheetsDocumentIdentity
+  sourceLink: protected
+}
+class Question {
+  originalPositiveNumber
+  displayedQuestionNumber: optional
+  text: nonempty
+}
+class AnswerArea {
+  matchingQuestionNumber
+}
+class SourceLocation {
+  worksheet
+  cell
+}
+class ValidationResult {
+  valid
+}
+class FormatError {
+  recognizableQuestionNumber
+  reason
+  correctionHint
+}
+class ActivityUse <<external dependency>> {
+  activityIdentity
+  inUse
+}
+TeacherIdentity "1" -- "0..1" GuidedNotes : manages current note
+GuidedNotes "1" *-- "1..*" Question
+GuidedNotes "1" *-- "1" SourceReference
+Question "1" *-- "1" AnswerArea
+Question "1" *-- "1" SourceLocation : Q position
+AnswerArea "1" *-- "1" SourceLocation : A position
+ValidationResult "1" *-- "0..*" FormatError
+FormatError "1" -- "1" SourceLocation
+GuidedNotes "1" -- "0..*" ActivityUse : guards overwrite / deletion
+note bottom of Question
+Number unique across all worksheets in one document.
+Q and A are paired by tag number, not row, column, or sheet position.
+Keep original numbers when deleting; numeric display order.
+One complete Q marker and one complete A marker per number.
+end note
+note bottom of GuidedNotes
+Only zero or one current note exists.
+Successful reimport replaces the current note after full validation.
+Invalid reimport leaves the current note unchanged.
+Never mutate the source; saved changes survive refresh, re-login, and restart.
+Activity completion does not classify or group notes.
+Historical activity information is preserved independently.
+end note
+@enduml

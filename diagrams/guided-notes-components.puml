@@ -1,0 +1,34 @@
+@startuml
+title 002 Guided Notes - Conceptual Components
+left to right direction
+actor Teacher
+actor Student
+component "Teacher Guided Notes Interface" as UI
+component "001 Login and Role Validation" as Auth
+component "Guided Notes Management" as Management
+component "Read-only Source Reader" as Reader
+component "Dynamic Document Scan and Format Validation\nAll worksheet cells; pair Q / A by tag number" as Validation
+database "Current Guided Notes\nZero or one copy, name, questions, answer areas" as Current
+cloud "Google Sheets\nPublicly readable source" as Sheets
+component "Active Activity Use\nProvided by a future activity feature" as ActivityUse
+Teacher --> UI : Import / name / select / confirm deletion
+UI --> Auth : Validate current teacher identity
+UI --> Management : Authorized management actions
+Management --> Auth : Recheck every read / mutation
+Management --> Reader : Read source without modifying it
+Reader --> Sheets : Read entire document
+Reader --> Validation : Display text and cell locations
+Validation --> Management : Position-independent pairs or actual located errors
+Management --> Current : Atomically create or replace one complete copy
+ActivityUse --> Management : Prevent overwrite / deletion while in use
+Management --> UI : Current name and count, empty state, actionable errors
+Student --> Auth : Management access denied
+note bottom of Management
+Deletion requires confirmation; partial deletion keeps at least one question.
+Block overwrite and question/document deletion while an activity uses the document.
+Source changes do not alter saved copies.
+Successful reimport replaces the current copy; invalid reimport leaves it intact.
+Do not group Guided Notes by activity completion.
+No activity creation or execution belongs to feature 002.
+end note
+@enduml

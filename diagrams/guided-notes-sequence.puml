@@ -1,0 +1,81 @@
+@startuml
+title 002 Guided Notes - Import and Management
+actor Teacher
+participant "Teacher Interface" as UI
+participant "001 Login Validation" as Auth
+participant "Guided Notes Management" as Manager
+participant "Google Sheets Source" as Sheets
+participant "Format Validation" as Validator
+database "Current Guided Notes\nzero or one" as Store
+participant "Active Activity Use\n(future feature)" as ActivityUse
+Teacher -> UI : Enter source link and optional name; import
+UI -> Manager : One pending import action
+Manager -> Auth : Validate active teacher login
+alt Unauthorized / invalid link
+  Manager --> UI : Traditional Chinese error; no changes
+else Valid teacher and source link
+  Manager -> Sheets : Scan all worksheet content dynamically; never modify
+  alt Source unreadable / unavailable
+    Sheets --> Manager : Read failure
+    Manager --> UI : Check link / sharing / retry; no changes
+  else Content available
+    Sheets --> Manager : Display text, title, and locations
+    Manager -> Validator : Discover Q/A markers across all cells; pair by tag number
+    Validator --> Manager : Position-independent question pairs and actual source locations, or errors
+    alt Invalid document / name
+      Manager --> UI : Located format errors / name correction; no changes
+      else Entire document and name valid
+      Manager -> Auth : Recheck active teacher before accepting save
+      alt Login no longer valid
+        Manager --> UI : Return to login; no save
+      else Still authorized
+          Manager -> ActivityUse : Check whether current note is in use
+          alt Current note is in use
+            Manager --> UI : Explain activity use; keep current note unchanged
+          else Current note is not in use
+            Manager -> Store : Atomically create or replace the current note
+            Store --> Manager : Saved or failure without partial changes
+            Manager --> UI : Show current note or retry error
+          end
+      end
+    end
+  end
+end
+Teacher -> UI : Rename / select questions or document for deletion
+opt Delete action
+  UI -> Teacher : Confirm document name, question numbers / count
+  Teacher -> UI : Confirm or cancel (cancel makes no changes)
+end
+UI -> Manager : Accepted rename or confirmed deletion
+Manager -> Auth : Revalidate teacher
+alt Unauthorized
+  Manager --> UI : Return to login / deny access; no reads or changes
+else Active teacher
+Manager -> Store : Check current target and question selection
+Manager -> ActivityUse : Check use at mutation acceptance
+alt Stale target / no selection / zero remaining / in use
+  Manager --> UI : Actionable error; no changes
+else Valid operation
+  Manager -> Store : Save entire change; preserve activity history
+  Store --> Manager : Saved or failure without partial changes
+  Manager --> UI : Updated name / count / list or retry error
+end
+end
+Teacher -> UI : View current Guided Notes
+UI -> Manager : Request current note
+Manager -> Auth : Validate current teacher
+alt Unauthorized
+  Manager --> UI : Return to login / deny access; no management data
+else Active teacher
+Manager -> Store : Read current note (if present)
+Manager --> UI : Current name / count or empty-state text
+end
+note over Manager,ActivityUse
+Only active teachers may read management data.
+Only one current note is retained.
+Reimport replaces it after full validation; invalid imports leave it unchanged.
+Block overwrite, deletion, and question deletion while a current activity uses it.
+Activity completion does not group Guided Notes.
+Activity creation and execution are outside this feature.
+end note
+@enduml

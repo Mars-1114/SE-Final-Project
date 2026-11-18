@@ -44,6 +44,7 @@ before Phase 0 research, then re-check after Phase 1 design. Explain any N/A.*
 - **MVP scope — [PASS/FAIL/N/A]**: Only explicitly accepted requirements are included. Evidence: [evidence]
 - **Input validation — [PASS/FAIL/N/A]**: Every applicable user input has validation rules, boundary behavior, and a clear error message. Evidence: [evidence]
 - **Interface language — [PASS/FAIL/N/A]**: User-facing interface text uses Traditional Chinese and Taiwan usage. Evidence or N/A reason: [evidence]
+- **Viewport fit and reachable overflow — [PASS/FAIL/N/A]**: Each user-facing page fits its specified target viewports without page-level scrolling, and overflowing content remains operable in an internal region without hiding or clipping. Evidence or N/A reason: [evidence]
 - **Sensitive data — [PASS/FAIL/N/A]**: Secrets are kept out of source code and logs and use environment variables or an appropriate secure store. Evidence or N/A reason: [evidence]
 - **Diagram blueprint — [PASS/FAIL/N/A]**: PlantUML component, class, and sequence diagrams and their PNG renders exist in `./diagrams/` and are used as the primary architecture blueprints. Evidence: [evidence]
 - **Test coverage — [PASS/FAIL/N/A]**: Every feature has at least one test case, and tests cover every identified edge case. Evidence: [evidence]

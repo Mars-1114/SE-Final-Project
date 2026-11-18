@@ -83,6 +83,7 @@
 - **MVP scope**: Include only requirements explicitly requested and accepted for this feature.
 - **Input validation**: For every user-input field, define valid values, invalid-input behavior, and a clear error message. If there is no user input, state why this is not applicable.
 - **Interface language**: If the feature has a user-facing interface, display text in Traditional Chinese and Taiwan usage; established technical terms may remain in English when translation is unclear. Otherwise, state why this is not applicable.
+- **Viewport and overflow**: For each user-facing page, specify target viewport dimensions. The outer document MUST fit those viewports without page-level horizontal or vertical scrolling. Content that exceeds the available space MUST remain reachable through an operable internal region and MUST NOT be hidden or clipped. If no page-based interface exists, state why this is not applicable.
 - **Sensitive data**: Identify applicable secrets or sensitive data and specify that they are not hard-coded or logged and are handled through environment variables or an appropriate secure store. Passwords use salted, one-way hashes; other sensitive data is encrypted or appropriately hashed when applicable. If none apply, state why.
 - **Diagrams**: During specification, create PlantUML component, class, and sequence diagrams in `./diagrams/`, then render their `.puml` sources to PNG files in the same directory.
 
@@ -129,6 +130,8 @@
 
 List at least one test case for each feature in scope. Include a test case for every
 identified edge case. Map each case to a user story, requirement, or acceptance scenario.
+For page-based interfaces, include verification at each specified target viewport for
+page-level scrolling and the reachability and operation of internal overflow regions.
 
 ### Feature Test Cases
 

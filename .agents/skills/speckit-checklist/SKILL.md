@@ -159,6 +159,12 @@ You **MUST** consider the user input before proceeding (if not empty).
    - **Dependencies & Assumptions** (Are they documented and validated?)
    - **Ambiguities & Conflicts** (What needs clarification?)
 
+   Include applicable MUST constraints from the loaded constitution in the generated
+   requirement-quality checklist. For page-based interfaces, verify that the spec names
+   target viewports, prohibits page-level scrolling, and keeps overflow operable without
+   hiding or clipping content. If no page-based interface exists, record why this does
+   not apply.
+
    **HOW TO WRITE CHECKLIST ITEMS - "Unit Tests for English"**:
 
    ❌ **WRONG** (Testing implementation):

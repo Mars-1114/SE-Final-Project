@@ -157,6 +157,7 @@ Examples of foundational tasks (adjust based on your project):
 - [ ] TXXX Code cleanup and refactoring
 - [ ] TXXX Performance optimization across all stories
 - [ ] TXXX [P] Add tests for any remaining feature or edge-case scenarios in tests/unit/
+- [ ] TXXX Verify each specified page viewport has no page-level scrolling and all overflow is reachable in an operable internal region without hiding or clipping content
 - [ ] TXXX Validate the final implementation against PlantUML diagrams in ./diagrams/
 - [ ] TXXX Security hardening
 - [ ] TXXX Run quickstart.md validation

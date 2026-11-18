@@ -80,6 +80,7 @@ You **MUST** consider the user input before proceeding (if not empty).
    - Phase 3+: One phase per user story (in priority order from spec.md)
    - Each phase includes: story goal, independent test criteria, required tests for every feature and identified edge case, and implementation tasks
    - Final Phase: Polish & cross-cutting concerns, including a task to validate the final implementation against the PlantUML diagrams in `./diagrams/`
+   - For page-based interfaces, include a task to verify every specified viewport has no page-level scrolling and all overflow remains reachable through an operable internal region without hiding or clipping content
    - All tasks must follow the strict checklist format (see Task Generation Rules below)
    - Clear file paths for each task
    - Dependencies section showing story completion order

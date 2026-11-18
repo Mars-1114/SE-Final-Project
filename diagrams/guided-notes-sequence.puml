@@ -8,7 +8,7 @@ participant "Google Sheets Source" as Sheets
 participant "Format Validation" as Validator
 database "Current Guided Notes\nzero or one" as Store
 participant "Active Activity Use\n(future feature)" as ActivityUse
-Teacher -> UI : Enter source link and optional name; import
+Teacher -> UI : Enter source link and request validation
 UI -> Manager : One pending import action
 Manager -> Auth : Validate active teacher login
 alt Unauthorized / invalid link
@@ -22,21 +22,28 @@ else Valid teacher and source link
     Sheets --> Manager : Display text, title, and locations
     Manager -> Validator : Discover Q/A markers across all cells; pair by tag number
     Validator --> Manager : Position-independent question pairs and actual source locations, or errors
-    alt Invalid document / name
-      Manager --> UI : Located format errors / name correction; no changes
-      else Entire document and name valid
-      Manager -> Auth : Recheck active teacher before accepting save
-      alt Login no longer valid
-        Manager --> UI : Return to login; no save
-      else Still authorized
+    alt Invalid document
+      Manager --> UI : Located format errors; no changes
+    else Validated document
+      Manager --> UI : Show default name and validated question count
+      opt Teacher chooses to confirm
+        Teacher -> UI : Confirm default or edited name
+        UI -> Manager : Submit name for the validated snapshot
+        Manager -> Auth : Recheck active teacher before accepting save
+        alt Login no longer valid
+          Manager --> UI : Return to login; no save
+        else Invalid name
+          Manager --> UI : Request name correction; no save
+        else Active teacher and valid name
           Manager -> ActivityUse : Check whether current note is in use
           alt Current note is in use
             Manager --> UI : Explain activity use; keep current note unchanged
           else Current note is not in use
-            Manager -> Store : Atomically create or replace the current note
+            Manager -> Store : Atomically save the validated snapshot and confirmed name
             Store --> Manager : Saved or failure without partial changes
             Manager --> UI : Show current note or retry error
           end
+        end
       end
     end
   end
@@ -73,8 +80,8 @@ end
 note over Manager,ActivityUse
 Only active teachers may read management data.
 Only one current note is retained.
-Reimport replaces it after full validation; invalid imports leave it unchanged.
-Block overwrite, deletion, and question deletion while a current activity uses it.
+Confirmation saves the validated snapshot without rereading the source.
+Block rename, overwrite, and deletion while a current activity uses it.
 Activity completion does not group Guided Notes.
 Activity creation and execution are outside this feature.
 end note

@@ -11,7 +11,7 @@ component "Dynamic Document Scan and Format Validation\nAll worksheet cells; pai
 database "Current Guided Notes\nZero or one copy, name, questions, answer areas" as Current
 cloud "Google Sheets\nPublicly readable source" as Sheets
 component "Active Activity Use\nProvided by a future activity feature" as ActivityUse
-Teacher --> UI : Import / name / select / confirm deletion
+Teacher --> UI : Confirm import or deletion / rename / select questions
 UI --> Auth : Validate current teacher identity
 UI --> Management : Authorized management actions
 Management --> Auth : Recheck every read / mutation
@@ -20,12 +20,13 @@ Reader --> Sheets : Read entire document
 Reader --> Validation : Display text and cell locations
 Validation --> Management : Position-independent pairs or actual located errors
 Management --> Current : Atomically create or replace one complete copy
-ActivityUse --> Management : Prevent overwrite / deletion while in use
-Management --> UI : Current name and count, empty state, actionable errors
+ActivityUse --> Management : Prevent rename / overwrite / deletion while in use
+Management --> UI : Validated import name and count; current note or errors
 Student --> Auth : Management access denied
 note bottom of Management
 Deletion requires confirmation; partial deletion keeps at least one question.
-Block overwrite and question/document deletion while an activity uses the document.
+Block rename, overwrite, and deletion while an activity uses the document.
+Commit the validated import snapshot once the teacher confirms its name.
 Source changes do not alter saved copies.
 Successful reimport replaces the current copy; invalid reimport leaves it intact.
 Do not group Guided Notes by activity completion.

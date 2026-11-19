@@ -1,5 +1,9 @@
 # Data Model: 002 - 題目匯入
 
+## CurrentGuidedNotesState
+
+The encrypted payload and current-note response both carry an opaque `revision` and a nullable `currentNote`. Use a reserved initial revision when the file does not exist. Every committed create, replace, rename, or deletion writes a fresh revision atomically with the resulting note or empty state. Failed writes retain both previous values. The note ID stays stable across edits. The state revision distinguishes an initial empty state from a later empty state after a create/delete cycle.
+
 ## CurrentGuidedNotes
 
 The one currently available, independently saved Guided Notes snapshot. The store contains either no record or exactly one record.
@@ -27,18 +31,18 @@ Represents one parsed Q marker and its matching answer area.
 
 | Field | Type | Rules |
 |---|---|---|
-| `number` | positive integer | Parsed from the marker; no leading zeros; unique across all worksheets in one source document. Preserve when other questions are deleted. |
+| `number` | decimal string | ASCII digits matching `^[1-9][0-9]*$`; unique across all worksheets in one source document. Preserve every digit across the parser, persistence, JSON and deletion. |
 | `text` | string | Text inside the Q marker after trimming its outer whitespace; non-empty. Treat as inert text, never as executable instructions. |
 | `questionLocation` | `SourceLocation` | Actual source worksheet and cell containing the Q marker. |
 | `answerArea` | `AnswerArea` | Exactly one matching A marker; represents a location, not an answer value. |
 
-The teacher's question list is ordered by numeric question number. Deleting a question removes only that question and its paired answer area. At least one question must remain after a partial deletion.
+Sort by digit count, then lexicographically among strings of the same length, to preserve numeric order without conversion to JavaScript `number`. Deleting a question removes only that question and its paired answer area. At least one question must remain after a partial deletion.
 
 ## AnswerArea
 
 | Field | Type | Rules |
 |---|---|---|
-| `questionNumber` | positive integer | Must equal the parent question number. |
+| `questionNumber` | decimal string | Must exactly equal the parent question number. |
 | `location` | `SourceLocation` | Actual source worksheet and cell containing the matching A marker. |
 
 The importer does not infer a correct answer or a student's answer from an A marker.
@@ -61,10 +65,14 @@ Short-lived, server-memory-only state between source validation and teacher conf
 | `previewId` | random opaque token | Returned only to the active teacher page; never logged or persisted. |
 | `teacherSessionId` | opaque session reference | Must still validate through the 001 session registry. |
 | `pageId` | string | Bound to the same active teacher page that requested validation. |
+| `flowId` and validation generation | opaque identifiers | Bound to the active server-issued flow and its latest validation on that page. |
+| `expectedRevision` | opaque state revision | Matches the current state at validation start. Compare again at confirmation inside the mutation coordinator. |
 | `snapshot` | in-memory candidate | Parsed source title, document ID, and complete questions/answer locations. Not written before confirmation. |
 | `expiresAt` | timestamp | Expires 15 minutes after validation as a design default; expired previews require validation again. |
 
-At most one active preview is retained for the teacher's current import flow. The client keeps the preview token and name draft only in transient component state. Canceling, leaving the import page, replacing the preview with a new validation, or expiry discards it. On page initialization after a refresh, the client clears any preview still bound to that page before showing the import flow. A preview is never restored from browser storage or from the encrypted current-note file.
+Keep one active flow and at most one preview per active teacher session/page. A flow is created on entry or reload. Opening a new flow or discarding the matching old flow invalidates its preview and all in-flight validation generations. Reserve a generation before reading Google Sheets. Publish only if it is still the latest generation in the active flow and the teacher session is still valid. Keep the flow token, preview token and name draft in transient UI state. Expiry and invalidation release pending data.
+
+Each initialization carries a page-local `openSequence` that increases across reloads. Store the highest accepted sequence in the server registry for the active teacher session/page, separately from the validation generation. Disposing a flow releases its snapshot and validation state while retaining that highest sequence until the session ends. Only a higher sequence creates a new flow. An equal sequence is idempotent while its flow is active.
 
 ## ValidationResult and FormatError
 
@@ -74,7 +82,7 @@ ValidationResult is transient and does not become stored Guided Notes unless the
 |---|---|---|
 | `worksheetTitle` | string | Current worksheet name from the source response. |
 | `cellAddress` | string | Actual marker location, or the location of the counterpart when reporting a missing pair. |
-| `questionNumber` | positive integer or absent | Include only when recoverable from the malformed or unmatched marker. |
+| `questionNumber` | decimal string or absent | Include only when a canonical positive decimal number can be recovered. |
 | `reason` | string | Plain Traditional Chinese explanation of the violation. |
 | `correctionHint` | string | Action the teacher can take to fix the source. |
 
@@ -99,7 +107,7 @@ The encrypted file contains a versioned envelope only:
 | `formatVersion` | integer | Identifies the envelope and serialized payload version. |
 | `iv` | encoded bytes | Unique random AES-GCM initialization vector per write. |
 | `authTag` | encoded bytes | Detects modification or an incorrect key. |
-| `ciphertext` | encoded bytes | Encrypted serialized CurrentGuidedNotes or an explicit empty value, so deleting the last note can atomically persist the empty state. |
+| `ciphertext` | encoded bytes | Encrypted state containing the revision and the current note or an explicit empty value. |
 
 The Base64 value in `GUIDED_NOTES_ENCRYPTION_KEY` must decode to exactly 32 bytes. Missing/malformed keys or authentication failures make the Guided Notes store unavailable and must not initialize or overwrite an existing file. Temporary writes are serialized within the single Node process; the previous encrypted file remains until a complete temporary file has been successfully renamed into place.
 

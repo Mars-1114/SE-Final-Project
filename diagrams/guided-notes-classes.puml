@@ -10,17 +10,29 @@ class GuidedNotes {
   name: 1..100 characters
   importedAt
 }
+class CurrentGuidedNotesState {
+  revision: opaque
+}
+class ImportFlow {
+  flowId: opaque
+  pageId: opaque
+  validationGeneration
+}
+class ImportPreview {
+  previewId: opaque
+  expectedRevision: opaque
+  expiresAt
+}
 class SourceReference {
   GoogleSheetsDocumentIdentity
   sourceLink: protected
 }
 class Question {
-  originalPositiveNumber
-  displayedQuestionNumber: optional
+  originalQuestionNumber: decimal string
   text: nonempty
 }
 class AnswerArea {
-  matchingQuestionNumber
+  matchingQuestionNumber: decimal string
 }
 class SourceLocation {
   worksheet
@@ -38,7 +50,10 @@ class ActivityUse <<external dependency>> {
   activityIdentity
   inUse
 }
-TeacherIdentity "1" -- "0..1" GuidedNotes : manages current note
+TeacherIdentity "1" -- "1" CurrentGuidedNotesState : manages current state
+CurrentGuidedNotesState "1" *-- "0..1" GuidedNotes
+TeacherIdentity "1" -- "0..*" ImportFlow : active session and page
+ImportFlow "1" *-- "0..1" ImportPreview
 GuidedNotes "1" *-- "1..*" Question
 GuidedNotes "1" *-- "1" SourceReference
 Question "1" *-- "1" AnswerArea
@@ -52,6 +67,10 @@ Number unique across all worksheets in one document.
 Q and A are paired by tag number, not row, column, or sheet position.
 Keep original numbers when deleting; numeric display order.
 One complete Q marker and one complete A marker per number.
+end note
+note bottom of CurrentGuidedNotesState
+Every successful mutation saves a fresh revision.
+An empty state also retains its revision.
 end note
 note bottom of GuidedNotes
 Only zero or one current note exists.

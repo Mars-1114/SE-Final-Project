@@ -4,22 +4,38 @@ actor Teacher
 participant "Teacher Interface" as UI
 participant "001 Login Validation" as Auth
 participant "Guided Notes Management" as Manager
+participant "Active Import Flow and Preview Registry" as Preview
 participant "Google Sheets Source" as Sheets
 participant "Format Validation" as Validator
 database "Current Guided Notes\nzero or one" as Store
 participant "Active Activity Use\n(future feature)" as ActivityUse
+Teacher -> UI : Enter or reload the import page
+UI -> Manager : Open import flow with increasing page sequence
+Manager -> Auth : Validate active teacher login
+Manager -> Preview : Compare the sequence in this session and page
+alt New sequence or retry of active flow
+  Preview --> Manager : Active flow ID
+  Manager --> UI : Active flow ID
+else Older sequence or retry of disposed flow
+  Manager --> UI : Stale flow error; preserve the active preview
+end
 Teacher -> UI : Enter source link and request validation
-UI -> Manager : One pending import action
+UI -> Manager : Validate with flow ID and displayed revision
 Manager -> Auth : Validate active teacher login
 alt Unauthorized / invalid link
   Manager --> UI : Traditional Chinese error; no changes
 else Valid teacher and source link
+  Manager -> Preview : Verify active flow and reserve validation generation
+  Manager -> Store : Check expected revision before source access
+  note right of Manager : Invalid flow or stale revision ends validation.
   Manager -> Sheets : Scan all worksheet content dynamically; never modify
   alt Source unreadable / unavailable
     Sheets --> Manager : Read failure
     Manager --> UI : Check link / sharing / retry; no changes
   else Content available
     Sheets --> Manager : Display text, title, and locations
+    Manager -> Preview : Check session, active flow and generation before publishing
+    note right of Preview : Discard obsolete source results.
     Manager -> Validator : Discover Q/A markers across all cells; pair by tag number
     Validator --> Manager : Position-independent question pairs and actual source locations, or errors
     alt Invalid document
@@ -34,19 +50,23 @@ else Valid teacher and source link
           Manager --> UI : Return to login; no save
         else Invalid name
           Manager --> UI : Request name correction; no save
-        else Active teacher and valid name
+        else Preview invalid or revision changed
+          Manager --> UI : Reload current state and validate again
+        else Active teacher and valid preview, name and revision
           Manager -> ActivityUse : Check whether current note is in use
           alt Current note is in use
             Manager --> UI : Explain activity use; keep current note unchanged
           else Current note is not in use
-            Manager -> Store : Atomically save the validated snapshot and confirmed name
+            Manager -> Store : Atomically save snapshot, confirmed name and fresh revision
             Store --> Manager : Saved or failure without partial changes
             Manager --> UI : Show current note or retry error
           end
         end
       else Teacher reloads or leaves before confirming
         UI -> UI : Discard the pending preview and draft name
-        note right of UI : A new validation is required on return.
+        UI -> Manager : Best-effort disposal of the old flow ID
+        Manager -> Preview : Invalidate matching flow and its pending validation
+        note right of UI : Returning opens a new flow and requires validation.
       end
     end
   end
@@ -56,17 +76,17 @@ opt Delete action
   UI -> Teacher : Confirm document name, question numbers / count
   Teacher -> UI : Confirm or cancel (cancel makes no changes)
 end
-UI -> Manager : Accepted rename or confirmed deletion
+UI -> Manager : Rename or confirmed deletion with expected revision
 Manager -> Auth : Revalidate teacher
 alt Unauthorized
   Manager --> UI : Return to login / deny access; no reads or changes
 else Active teacher
-Manager -> Store : Check current target and question selection
+Manager -> Store : Check target, revision and question selection
 Manager -> ActivityUse : Check use at mutation acceptance
 alt Stale target / no selection / zero remaining / in use
   Manager --> UI : Actionable error; no changes
 else Valid operation
-  Manager -> Store : Save entire change; preserve activity history
+  Manager -> Store : Save entire change with fresh revision; preserve activity history
   Store --> Manager : Saved or failure without partial changes
   Manager --> UI : Updated name / count / list or retry error
 end
@@ -78,12 +98,13 @@ alt Unauthorized
   Manager --> UI : Return to login / deny access; no management data
 else Active teacher
 Manager -> Store : Read current note (if present)
-Manager --> UI : Current name / count or empty-state text
+Manager --> UI : Current note or empty state, with revision
 end
 note over Manager,ActivityUse
 Only active teachers may read management data.
 Only one current note is retained.
 Confirmation saves the validated snapshot without rereading the source.
+Compare revision and check activity use in the serialized commit.
 Block rename, overwrite, and deletion while a current activity uses it.
 Activity completion does not group Guided Notes.
 The interface fits the four target viewports without page-level scrolling.

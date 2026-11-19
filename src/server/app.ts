@@ -1,15 +1,17 @@
-import express from "express";
+import express, { Router } from "express";
 import { resolve } from "node:path";
 import type { AccountRecord } from "../shared/auth-contracts.js";
 import { AccountStore } from "./accounts/account-store.js";
 import { createAuthRouter } from "./auth/auth-routes.js";
 import { AuthService } from "./auth/auth-service.js";
 import { SessionRegistry } from "./sessions/session-registry.js";
+import { createGuidedNotesRouter } from "./guided-notes/guided-notes-routes.js";
 
 export interface CreateAppOptions {
   accountFilePath?: string;
   accounts?: AccountRecord[];
   sessionRegistry?: SessionRegistry;
+  guidedNotesRouter?: Router;
 }
 
 export async function createApp(options: CreateAppOptions = {}) {
@@ -29,6 +31,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
   app.use(express.json({ limit: "8kb", strict: true }));
   app.use("/api/auth", createAuthRouter(authService, sessionRegistry));
+  app.use("/api/guided-notes", options.guidedNotesRouter ?? createGuidedNotesRouter({ sessions: sessionRegistry }));
   app.use((_request, response) => {
     response.status(404).json({ error: "找不到此服務。" });
   });
@@ -43,4 +46,3 @@ export async function createApp(options: CreateAppOptions = {}) {
   app.locals.sessionRegistry = sessionRegistry;
   return app;
 }
-

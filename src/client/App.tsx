@@ -174,7 +174,7 @@ export default function App() {
                   </div>
                 ) : view.kind === "authenticated" ? (
                   view.identity.role === "teacher" ? (
-                    <TeacherPage identity={view.identity} />
+                    <TeacherPage identity={view.identity} pageId={view.pageId} />
                   ) : (
                     <StudentPage identity={view.identity} />
                   )

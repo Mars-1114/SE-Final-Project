@@ -121,7 +121,7 @@ describe("TC-15 viewport content region", () => {
   });
 
   it.each([
-    ["teacher", TEACHER_IDENTITY, "教師工作區", "帳號 T001"],
+    ["teacher", TEACHER_IDENTITY, "教師工作區", "老師 林老師（合成資料）"],
     ["student", STUDENT_IDENTITY, "學生工作區", "G01"],
   ] as const)("keeps the %s role view accessible in the region", async (_role, identity, heading, detail) => {
     installLockManager(new ImmediateLockManager());
@@ -142,9 +142,9 @@ describe("TC-15 viewport content region", () => {
 function expectFocusableRegion(region: HTMLElement): void {
   expect(region).toHaveAttribute("tabindex", "0");
   expect(region).toHaveClass("layout-scroll-region");
-  const banner = screen.getByRole("banner");
   const localLoginBadge = screen.getByText("本機安全登入");
-  expect(banner).toContainElement(localLoginBadge);
+  const shellBanner = screen.getAllByRole("banner").find((banner) => banner.contains(localLoginBadge));
+  expect(shellBanner).toBeDefined();
   expect(localLoginBadge).not.toHaveClass("hidden");
   region.focus();
   expect(document.activeElement).toBe(region);

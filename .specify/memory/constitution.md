@@ -1,12 +1,13 @@
 <!--
 Sync Impact Report
-- Version change: 1.1.0 → 1.2.0 (MINOR: added a viewport-fit and reachable-overflow principle).
-- Modified principles: None.
-- Added sections: VI. Viewport-Fit Layout and Reachable Overflow.
+- Version change: 1.2.0 → 2.0.0 (MAJOR: redefined the project-wide input baseline from touch-capable to computer-operated interfaces).
+- Modified principles: VI. Viewport-Fit Layout and Reachable Overflow (now assumes computer use and requires mouse and keyboard access; touch validation is out of scope).
+- Added sections: None.
 - Removed sections: None.
 - Templates: ✅ .specify/templates/plan-template.md; ✅ .specify/templates/spec-template.md; ✅ .specify/templates/tasks-template.md; N/A .specify/templates/constitution-template.md (generic principle slots support project-specific principles).
+- Dependent feature docs: ✅ specs/001-login-authentication and specs/002-import-guided-notes specifications, plans/research, quickstarts, tasks, requirement checklists, and the 002 implementation report synchronized with the computer-use baseline.
 - Spec Kit guidance: ✅ .agents/skills/speckit-specify/SKILL.md; ✅ .agents/skills/speckit-checklist/SKILL.md; ✅ .agents/skills/speckit-tasks/SKILL.md. Other installed Spec Kit guidance loads principles dynamically and has no conflicting hard-coded list.
-- Runtime guidance: ✅ README.md and specs/001-login-authentication/quickstart.md reviewed; neither defines page-layout behavior.
+- Runtime guidance: ✅ README.md reviewed; no page-layout policy is defined there. Both feature quickstarts now specify computer-browser testing with mouse and keyboard.
 - Deferred TODO: Original ratification date is unknown and must be filled in when confirmed.
 -->
 
@@ -36,14 +37,14 @@ During the `speckit.plan` phase, these diagrams MUST serve as the primary bluepr
 After code generation in the `speckit.implement` phase, the implementation MUST be validated against the diagrams to ensure the final code is consistent with them.
 
 ### VI. Viewport-Fit Layout and Reachable Overflow
-For every user-facing page, the outer document MUST fit each specified target viewport and MUST NOT create page-level horizontal or vertical scrolling. Content that exceeds the available viewport space MUST remain fully reachable in an operable internal region, including the applicable pointer, touch, and keyboard interactions. The implementation MUST NOT hide or clip content to suppress overflow. This keeps the full interface usable within the window assigned to it.
+All users are assumed to operate the application on a computer. For every user-facing page, the outer document MUST fit each specified target viewport and MUST NOT create page-level horizontal or vertical scrolling. Content that exceeds the available viewport space MUST remain fully reachable in an operable internal region through mouse and keyboard interactions. Touch interaction is not an acceptance requirement. The implementation MUST NOT hide or clip content to suppress overflow. This keeps the full interface usable within the computer window assigned to it.
 
 ## Implementation Constraints
 
 - Keep implementation and task scope within the agreed MVP.
 - Define validation rules and expected error behavior for each applicable user-input flow.
 - Keep user-facing interface text in Traditional Chinese and Taiwan usage, subject to Principle II.
-- For every user-facing page, specify target viewport dimensions and keep the outer document within them without page-level scrolling. Route overflow through an operable internal region; do not hide or clip content.
+- For every user-facing page, specify target computer-browser viewport dimensions and keep the outer document within them without page-level scrolling. Route overflow through an operable internal region reachable by mouse and keyboard; do not hide or clip content. Touch interaction is not an acceptance requirement.
 - Do not expose sensitive values in source code, fixtures, test output, or logs. Use safe synthetic test data and the required secret handling.
 - Choose implementation complexity in proportion to the documented need.
 
@@ -61,4 +62,4 @@ This Constitution governs feature specifications, plans, tasks, implementation, 
 
 Use semantic versioning: MAJOR for incompatible principle changes; MINOR for adding principles or sections or materially expanding requirements; PATCH for clarifications that do not change requirements. Reviewers MUST check scope, input validation, interface language, sensitive-data handling, viewport fit and reachable overflow, and test coverage at specification, planning, implementation, and completion review. Any deviation MUST be documented with its rationale in the feature plan and reviewed before implementation.
 
-**Version**: 1.2.0 | **Ratified**: TODO(RATIFICATION_DATE): original adoption date unknown | **Last Amended**: 2026-11-18
+**Version**: 2.0.0 | **Ratified**: TODO(RATIFICATION_DATE): original adoption date unknown | **Last Amended**: 2026-11-19

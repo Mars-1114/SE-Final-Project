@@ -74,7 +74,7 @@ After password verification completes, the service synchronously replaces the ac
 
 ## 8. Viewport containment and internal overflow
 
-**Decision**: Use 390×844, 768×1024, 1280×720, and 1280×600 CSS pixels at 100% browser zoom as the mobile, tablet, desktop, and short-height desktop acceptance baselines. Across login, checking, error, blocked, teacher, and student states, the outer document must not scroll in either axis. If content exceeds the available area, keep it in an operable internal region that supports the applicable pointer, touch, and keyboard interactions; do not hide or clip content.
+**Decision**: Use 390×844, 768×1024, 1280×720, and 1280×600 CSS pixels at 100% browser zoom as representative computer-browser viewport sizes, including narrow and short windows. Across login, checking, error, blocked, teacher, and student states, the outer document must not scroll in either axis. If content exceeds the available area, keep it in an operable internal region reachable by mouse and keyboard; do not hide or clip content. All users are assumed to operate the application on a computer, and touch interaction is not an acceptance requirement.
 
 **Rationale**: These representative widths cover the narrow, intermediate, and desktop layouts, while the shorter desktop height exercises vertical overflow. A page-level scroll would violate the viewport requirement; hiding overflow would make content unreachable. The acceptance cases therefore check both the outer document boundary and access to all internal content.
 

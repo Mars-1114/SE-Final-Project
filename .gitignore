@@ -7,3 +7,6 @@ coverage/
 !.env.example
 data/accounts.json
 data/accounts.json.*.tmp
+
+data/guided-notes.enc
+data/guided-notes.enc.*.tmp

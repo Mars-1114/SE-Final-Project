@@ -1,11 +1,11 @@
 import { Router } from "express";
-import type { Request, Response } from "express";
+import type { Response } from "express";
 import {
   AUTH_MESSAGES,
-  SESSION_REPLACED_CODE,
 } from "../../shared/auth-contracts.js";
 import type { ApiErrorResponse, IdentityResponse } from "../../shared/auth-contracts.js";
 import { AuthFailure, AuthService } from "./auth-service.js";
+import { selectRequestSession, sendSessionLookupError } from "./require-teacher-session.js";
 import {
   cookieNameForPage,
   isCanonicalPageId,
@@ -73,10 +73,9 @@ export function createAuthRouter(
   });
 
   router.get("/session", (request, response) => {
-    const pageId = request.get("X-Page-Id");
-    const session = selectRequestSession(request, response, pageId);
+    const session = selectRequestSession(request, response);
     if (!session) return;
-    sendIdentityFromLookup(response, sessions.validate(session.sessionId, pageId!));
+    sendIdentityFromLookup(response, sessions.validate(session.sessionId, session.pageId));
   });
 
   router.get("/events", (request, response) => {
@@ -98,7 +97,7 @@ export function createAuthRouter(
 
     const lookup = sessions.validate(selected.sessionId, queryPageId);
     if (lookup.status !== "active") {
-      sendLookupError(response, lookup);
+      sendSessionLookupError(response, lookup);
       return;
     }
 
@@ -134,44 +133,12 @@ export function createAuthRouter(
   return router;
 }
 
-function selectRequestSession(
-  request: Request,
-  response: Response,
-  pageId: string | undefined,
-): { sessionId: string } | undefined {
-  if (!isCanonicalPageId(pageId)) {
-    sendError(response, 400, AUTH_MESSAGES.invalidPageId);
-    return undefined;
-  }
-
-  const selected = selectPageSessionCookie(request.headers.cookie, pageId);
-  if (selected.status === "invalid") {
-    sendError(response, 400, AUTH_MESSAGES.invalidPageId);
-    return undefined;
-  }
-  if (selected.status === "missing") {
-    sendError(response, 401, "請先登入。");
-    return undefined;
-  }
-  return { sessionId: selected.sessionId };
-}
-
 function sendIdentityFromLookup(response: Response, lookup: SessionLookup): void {
   if (lookup.status === "active") {
     response.status(200).json({ identity: lookup.session.identity } satisfies IdentityResponse);
     return;
   }
-  sendLookupError(response, lookup);
-}
-
-function sendLookupError(response: Response, lookup: Exclude<SessionLookup, { status: "active" }>): void {
-  if (lookup.status === "replaced" || lookup.status === "page-mismatch") {
-    sendError(response, 409, AUTH_MESSAGES.sessionReplaced, SESSION_REPLACED_CODE);
-  } else if (lookup.status === "expired") {
-    sendError(response, 401, "登入已逾期，請重新登入。");
-  } else {
-    sendError(response, 401, "請先登入。");
-  }
+  sendSessionLookupError(response, lookup);
 }
 
 function sendError(
@@ -187,4 +154,3 @@ function sendError(
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
-

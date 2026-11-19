@@ -185,7 +185,7 @@ The specification contains one user story, so the MVP and complete product scope
 
 **Goal**: Apply Constitution VI to the login, status, and role interfaces so each specified viewport has no page-level scrolling and any overflow remains fully reachable through an operable internal region.
 
-**Independent Test**: Run the viewport regression tests, then follow quickstart TC-15 at 100% zoom for 390×844, 768×1024, 1280×720, and 1280×600 CSS pixels across login, validation/error, checking, blocked, teacher, and student states. Verify document scroll dimensions against the viewport and operate internal overflow with applicable pointer, touch, and keyboard controls; record browser and per-state results.
+**Independent Test**: Run the viewport regression tests, then follow quickstart TC-15 at 100% zoom for 390×844, 768×1024, 1280×720, and 1280×600 CSS pixels across login, validation/error, checking, blocked, teacher, and student states. Verify document scroll dimensions against the viewport and operate internal overflow with mouse and keyboard controls; record browser and per-state results.
 
 ### Tests for User Story 1 Viewport Fit (REQUIRED)
 

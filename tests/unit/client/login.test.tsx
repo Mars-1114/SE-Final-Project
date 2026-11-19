@@ -96,11 +96,17 @@ describe("LoginForm", () => {
 
 describe("role pages", () => {
   it("shows teacher and student identities with the server-assigned group", () => {
+    vi.stubGlobal("fetch", vi.fn(async (input: string | URL | Request) => {
+      const path = String(input);
+      return path.endsWith("/import-flows")
+        ? new Response(JSON.stringify({ flowId: "test-flow" }), { status: 200 })
+        : new Response(JSON.stringify({ revision: "initial", currentNote: null }), { status: 200 });
+    }));
     const { rerender } = render(
-      <TeacherPage identity={{ accountId: "T001", name: "林老師（合成資料）", role: "teacher", groupId: null }} />,
+      <TeacherPage pageId={PAGE_ID} identity={{ accountId: "T001", name: "林老師（合成資料）", role: "teacher", groupId: null }} />,
     );
     expect(screen.getByText("教師工作區")).toBeInTheDocument();
-    expect(screen.getByText("帳號 T001")).toBeInTheDocument();
+    expect(screen.getByText("老師 林老師（合成資料）")).toBeInTheDocument();
 
     rerender(
       <StudentPage identity={{ accountId: "S003", name: "學生丙（合成資料）", role: "student", groupId: "G02" }} />,
@@ -222,7 +228,12 @@ describe("App authentication lifecycle", () => {
     installLockManager(new ImmediateLockManager());
     window.sessionStorage.setItem(PAGE_ID_STORAGE_KEY, PAGE_ID);
     let sessionCalls = 0;
-    const fetchMock = installFetch(async () => {
+    const fetchMock = installFetch(async (input) => {
+      const path = String(input);
+      if (path.endsWith("/api/guided-notes/current")) return jsonResponse(200, { revision: "initial", currentNote: null });
+      if (path.endsWith("/api/guided-notes/import-flows")) return jsonResponse(200, { flowId: "test-flow" });
+      if (path.startsWith("/api/guided-notes/")) return new Response(null, { status: 204 });
+      if (!path.endsWith("/api/auth/session")) return jsonResponse(404, { error: "找不到服務" });
       sessionCalls += 1;
       return sessionCalls === 1
         ? jsonResponse(200, { identity: TEACHER_IDENTITY })
@@ -235,7 +246,8 @@ describe("App authentication lifecycle", () => {
     FakeEventSource.instances[0]!.disconnect();
 
     expect(await screen.findByRole("button", { name: /登入課堂/ })).toBeInTheDocument();
-    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(sessionCalls).toBe(2);
+    expect(fetchMock).toHaveBeenCalled();
     expect(FakeEventSource.instances[0]!.closed).toBe(true);
   });
 
@@ -243,8 +255,15 @@ describe("App authentication lifecycle", () => {
     installLockManager(new ImmediateLockManager());
     window.sessionStorage.setItem(PAGE_ID_STORAGE_KEY, PAGE_ID);
     let resolveResume!: (response: Response) => void;
-    const fetchMock = vi.fn(async () => {
-      if (fetchMock.mock.calls.length === 1) return jsonResponse(200, { identity: TEACHER_IDENTITY });
+    let sessionCalls = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input);
+      if (path.endsWith("/api/guided-notes/current")) return jsonResponse(200, { revision: "initial", currentNote: null });
+      if (path.endsWith("/api/guided-notes/import-flows")) return jsonResponse(200, { flowId: "test-flow" });
+      if (path.startsWith("/api/guided-notes/")) return new Response(null, { status: 204 });
+      if (!path.endsWith("/api/auth/session")) return jsonResponse(404, { error: "找不到服務" });
+      sessionCalls += 1;
+      if (sessionCalls === 1) return jsonResponse(200, { identity: TEACHER_IDENTITY });
       return new Promise<Response>((resolve) => {
         resolveResume = resolve;
       });
@@ -257,7 +276,7 @@ describe("App authentication lifecycle", () => {
     Object.defineProperty(document, "visibilityState", { configurable: true, value: "visible" });
     fireEvent(document, new Event("visibilitychange"));
 
-    await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(sessionCalls).toBe(2));
     expect(screen.queryByText("教師工作區")).not.toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("正在確認分頁登入狀態");
     resolveResume(jsonResponse(200, { identity: TEACHER_IDENTITY }));

@@ -71,3 +71,18 @@ The viewport changes add layout behavior within the existing login page and role
 - The “本機安全登入” badge is now rendered at narrow widths with compact spacing, and the viewport regression test checks it is present, belongs to the banner, and is not hidden in login, error, checking, blocked, teacher, and student states. `npm run test:run -- tests/unit/client/viewport-layout.test.tsx` passes 7 tests.
 - After T032, `npm run typecheck` passed, `npm run test:run` passed 6 files / 44 tests, and `npm run build` passed.
 - The user restored and manually rechecked the 390×844 view in Firefox 159.0.1 and Opera GX 139.0.6053.63. The badge was visible in both browsers and the outer document had no scrolling. Browser screenshots were unavailable through CUA, so this result is recorded as the user's manual confirmation.
+
+## T034 post-T032 header visibility confirmation (2026-11-19)
+
+The user manually confirmed that “本機安全登入” displays at all four TC-15 viewport sizes in Firefox 159.0.1 and Opera GX 139.0.6053.63 for every reproducible state. The blocked state could not be triggered normally and is recorded as **NOT RUN**, not as a pass. These are user-reported results; no screenshots were captured. The earlier T029 matrix remains the evidence for no-document-scroll and operable internal overflow across the full original viewport/state matrix. The separate T032 entry above records the post-change no-document-scroll check at 390×844 in both browsers.
+
+| Browser | Version | Viewport (CSS px) | Post-T032 header result |
+|---|---|---:|---|
+| Firefox | 159.0.1 | 390×844 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Firefox | 159.0.1 | 768×1024 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Firefox | 159.0.1 | 1280×720 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Firefox | 159.0.1 | 1280×600 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Opera GX | 139.0.6053.63 | 390×844 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Opera GX | 139.0.6053.63 | 768×1024 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Opera GX | 139.0.6053.63 | 1280×720 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |
+| Opera GX | 139.0.6053.63 | 1280×600 | PASS — visible in login, validation/error, checking, teacher, and student states; blocked NOT RUN (could not trigger normally) |

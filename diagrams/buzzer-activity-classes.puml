@@ -1,0 +1,73 @@
+@startuml
+title 003 搶答活動 - 概念類別圖
+hide methods
+
+class TeacherIdentity {
+  accountId
+  validLogin
+}
+class StudentGroup {
+  groupCode
+}
+class GuidedNotes {
+  notesId
+  name
+}
+class Question {
+  questionNumber
+  prompt
+  usedInActivity
+}
+class BuzzerActivity {
+  activityId
+  phase
+  startedAt
+  endedAt
+}
+class BuzzerRound {
+  selectedQuestions
+  durationMinutes
+  remainingTime
+  status
+}
+class GroupSubmission {
+  answerText
+  submittedAt
+  remainingTimeAtSubmit
+  successCountSnapshot
+  status
+}
+class SuccessfulAnswer {
+  groupCode
+  answerText
+  rank
+}
+class ActivitySummary {
+  perQuestionAnswerRate
+  overallAnswerRate
+}
+
+TeacherIdentity "1" -- "0..*" BuzzerActivity : manages
+BuzzerActivity "1" *-- "1" GuidedNotes : uses
+GuidedNotes "1" *-- "1..*" Question
+BuzzerActivity "1" *-- "1..*" BuzzerRound
+BuzzerRound "1" -- "1..*" Question : selects
+BuzzerRound "1" *-- "0..*" GroupSubmission
+StudentGroup "1" -- "0..*" GroupSubmission : submits
+Question "1" -- "0..*" GroupSubmission : receives
+GroupSubmission "0..1" --> "0..1" SuccessfulAnswer : may become
+BuzzerActivity "1" *-- "1" ActivitySummary : presents
+ActivitySummary "1" ..> "0..*" SuccessfulAnswer : summarizes
+
+note bottom of BuzzerActivity
+One activity may contain multiple rounds.
+The phase is shared by teacher and student views.
+Used-question state lasts for this activity.
+end note
+
+note bottom of GroupSubmission
+At most one current submission per group and question.
+Recall removes it from ranking; teacher return locks it.
+Winner is the highest ranked valid submission.
+end note
+@enduml

@@ -1,0 +1,79 @@
+@startuml
+title 003 搶答活動 - 概念時序圖
+actor Teacher
+actor "Student Group" as Student
+participant "Teacher Interface" as TUI
+participant "Student Interface" as SUI
+participant "Activity and Shared Clock" as Activity
+participant "Submission and Ranking" as Ranking
+participant "Activity Record" as Record
+
+Teacher -> TUI : Import Guided Notes successfully
+TUI -> Activity : Create activity
+Activity -> Record : Save preparation phase
+Activity --> TUI : Preparation view
+Activity --> SUI : Synchronized preparation / waiting message
+
+Teacher -> TUI : Select unused questions and duration
+TUI -> Activity : Validate selection and duration
+alt Valid preparation
+  Activity -> Record : Mark questions used and start round
+  Activity --> TUI : Shared countdown and selected questions
+  Activity --> SUI : Synchronized rush phase and selected questions
+else Invalid selection or duration
+  Activity --> TUI : Actionable Traditional Chinese error
+end
+
+opt Pause and resume
+  Teacher -> TUI : Pause round
+  TUI -> Activity : Pause shared countdown
+  Activity --> TUI : Paused with remaining time
+  Activity --> SUI : Paused; preserve drafts, disable submit and recall
+  Teacher -> TUI : Continue round
+  TUI -> Activity : Resume shared countdown
+  Activity --> TUI : Continue from remaining time
+  Activity --> SUI : Resume submissions
+end
+
+Student -> SUI : Submit one or more filled answers
+SUI -> Activity : Submit answers for this group
+Activity -> Activity : Check phase, deadline, group and answer validity
+alt Accept before deadline
+  Activity -> Ranking : Record remaining time and success-count snapshot
+  Ranking -> Record : Save submission and current order
+  Activity --> SUI : Submitted status; lock answer
+  Activity --> TUI : Group count, answers, times and ranks
+else Invalid, paused or after deadline
+  Activity --> SUI : Actionable error; preserve current answer state
+end
+
+opt Student recalls before round ends
+  Student -> SUI : Recall own submitted answer
+  SUI -> Activity : Recall this group's answer
+  Activity -> Ranking : Remove answer from current ranking
+  Activity --> SUI : Editable draft
+end
+
+alt Timer reaches zero or teacher ends round
+  Activity -> Record : Freeze round submissions
+  Activity --> TUI : Round-end results
+  Activity --> SUI : Read-only successful answers and groups
+  opt Teacher returns to preparation for another round
+    Teacher -> TUI : Return to preparation
+    TUI -> Activity : Change shared phase
+    Activity --> TUI : Preparation view
+    Activity --> SUI : Waiting message; completed rounds retained
+  end
+else Teacher ends activity from preparation
+  Activity -> Record : Permanently close activity
+  Activity --> TUI : Activity summary and answer rates
+  Activity --> SUI : Read-only results
+end
+
+Teacher -> TUI : Return selected answer
+TUI -> Activity : Reject group's answer
+Activity -> Ranking : Exclude returned answer; promote next eligible rank
+Activity -> Record : Save updated result and rates
+Activity --> TUI : Updated summary
+Activity --> SUI : Synchronized successful answer and group
+@enduml

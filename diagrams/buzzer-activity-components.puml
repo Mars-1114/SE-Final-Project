@@ -1,0 +1,40 @@
+@startuml
+title 003 搶答活動 - 概念元件圖
+left to right direction
+actor Teacher
+actor Student
+component "老師活動介面" as TeacherUI
+component "學生活動介面" as StudentUI
+component "001 登入與組別驗證" as Auth
+component "搶答活動協調" as Activity
+component "共同階段與倒數" as PhaseClock
+component "答案提交與順位" as Answers
+component "結果與作答率" as Summary
+database "目前學習單與活動紀錄" as Store
+
+Teacher --> TeacherUI : 準備／開始／暫停／結束／退回
+Student --> StudentUI : 檢視／填答／提交／收回
+TeacherUI --> Auth : 驗證老師身分
+StudentUI --> Auth : 驗證學生身分與組別
+TeacherUI --> Activity : 管理階段與回合
+StudentUI --> Activity : 取得目前階段與本組資料
+Activity --> PhaseClock : 同步階段及剩餘時間
+Activity --> Answers : 接受有效提交並更新順位
+Activity --> Summary : 產生摘要與作答率
+Activity --> Store : 讀取題目／保存活動狀態
+Answers --> Store : 保存組別提交與狀態
+Summary --> Store : 彙總已選題及組別資料
+
+note bottom of Activity
+匯入成功後進入準備。
+準備、搶答、結束同步至所有有效頁面。
+開始過的題目在同一活動不可再次選用。
+end note
+
+note bottom of StudentUI
+準備只顯示等待訊息。
+搶答只顯示本輪題目與本組答案狀態。
+結束只公開各題成功答案與組別。
+學生不會看到組別數、他組答案或順位。
+end note
+@enduml

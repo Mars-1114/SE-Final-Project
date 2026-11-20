@@ -2,6 +2,16 @@
 title 003 搶答活動 - 概念類別圖
 hide methods
 
+class ClassroomDataState {
+  stateRevision
+  currentNotesRevision
+  currentActivityId: nullable
+}
+class GuidedNotes {
+  notesId
+  name
+  importedAt
+}
 class TeacherIdentity {
   accountId
   validLogin
@@ -9,32 +19,42 @@ class TeacherIdentity {
 class StudentGroup {
   groupCode
 }
-class GuidedNotes {
-  notesId
-  name
-}
-class Question {
-  questionNumber
-  prompt
-  usedInActivity
-}
 class BuzzerActivity {
   activityId
+  revision
+  phaseRevision
   phase
-  startedAt
-  endedAt
+  currentRoundId: nullable
+  createdAt
+  finalizedAt: nullable
+}
+class ActivityQuestionSnapshot {
+  questionNumber
+  prompt
+  displayOrder
+  usedInActivity
 }
 class BuzzerRound {
-  selectedQuestions
+  roundId
   durationMinutes
-  remainingTime
   status
+  savedRemainingMilliseconds
+  checkpointAt
+}
+class BatchOperation {
+  operationId
+  groupCode
+  receivedAt
+  receiveSequence
+  requestFingerprint
+  perQuestionReceipt
 }
 class GroupSubmission {
+  questionNumber
   answerText
-  submittedAt
-  remainingTimeAtSubmit
-  successCountSnapshot
+  receivedAt
+  remainingTimeAtReceive
+  successfulCountSnapshot
   status
 }
 class SuccessfulAnswer {
@@ -46,28 +66,67 @@ class ActivitySummary {
   perQuestionAnswerRate
   overallAnswerRate
 }
+class StudentDraft <<sessionStorage only>> {
+  pageId
+  activityId
+  roundId
+  answerTextByQuestion
+}
 
+ClassroomDataState "1" *-- "0..1" GuidedNotes : current note
+ClassroomDataState "1" *-- "0..*" BuzzerActivity : retained activity records
+ClassroomDataState "1" --> "0..1" BuzzerActivity : currentActivityId
 TeacherIdentity "1" -- "0..*" BuzzerActivity : manages
-BuzzerActivity "1" *-- "1" GuidedNotes : uses
-GuidedNotes "1" *-- "1..*" Question
-BuzzerActivity "1" *-- "1..*" BuzzerRound
-BuzzerRound "1" -- "1..*" Question : selects
-BuzzerRound "1" *-- "0..*" GroupSubmission
-StudentGroup "1" -- "0..*" GroupSubmission : submits
-Question "1" -- "0..*" GroupSubmission : receives
-GroupSubmission "0..1" --> "0..1" SuccessfulAnswer : may become
+BuzzerActivity "1" *-- "1" GuidedNotes : source snapshot
+BuzzerActivity "1" *-- "1..*" ActivityQuestionSnapshot
+BuzzerActivity "1" *-- "0..*" BuzzerRound
+BuzzerRound "1" -- "1..*" ActivityQuestionSnapshot : selects
+BuzzerRound "1" *-- "0..*" BatchOperation
+BatchOperation "1" *-- "1..*" GroupSubmission
+StudentGroup "1" -- "0..*" BatchOperation : submits
+ActivityQuestionSnapshot "1" -- "0..*" GroupSubmission : receives
+GroupSubmission "0..1" --> "0..1" SuccessfulAnswer : may become winner
 BuzzerActivity "1" *-- "1" ActivitySummary : presents
 ActivitySummary "1" ..> "0..*" SuccessfulAnswer : summarizes
+StudentGroup "1" .. StudentDraft : owns in one page
+StudentDraft .. BuzzerRound : scoped to
+
+note bottom of ClassroomDataState
+One encrypted, versioned state is saved atomically.
+Version-1 notes-only data is readable and upgraded on write.
+Archived activities have no history query endpoint.
+end note
 
 note bottom of BuzzerActivity
-One activity may contain multiple rounds.
-The phase is shared by teacher and student views.
-Used-question state lasts for this activity.
+Only the current activity is visible and actionable.
+Lifecycle commands use phaseRevision.
+Submission updates change the view revision only.
+Each question starts at most once in this activity.
+Only finalization releases the notes activity-use guard.
+end note
+
+note bottom of BuzzerRound
+Batch answers share one receive time and remaining time.
+Attempt a running checkpoint every four seconds.
+Live time advances at most five seconds from saved time.
+A positive floor holds time until a fresh sample commits.
+Restart restores the last saved time in paused state.
+end note
+
+note bottom of BatchOperation
+Seal each receive tick before settlement.
+Equal-time student batches use group code, then sequence.
+A committed receipt covers eligible and conflicting questions.
 end note
 
 note bottom of GroupSubmission
 At most one current submission per group and question.
-Recall removes it from ranking; teacher return locks it.
-Winner is the highest ranked valid submission.
+Rank uses success-count snapshot, receive time, then group code.
+Recall removes it; return locks it and promotes the next rank.
+end note
+
+note bottom of StudentDraft
+Restore only after same page, identity and active round validate.
+Never copy to another page/device or upload as submitted data.
 end note
 @enduml

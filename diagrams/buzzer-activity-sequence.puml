@@ -4,76 +4,160 @@ actor Teacher
 actor "Student Group" as Student
 participant "Teacher Interface" as TUI
 participant "Student Interface" as SUI
-participant "Activity and Shared Clock" as Activity
-participant "Submission and Ranking" as Ranking
-participant "Activity Record" as Record
+participant "002 Guided Notes Service" as Notes
+participant "Buzzer Activity Service" as Activity
+participant "Shared Operation Coordinator" as Coordinator
+database "Encrypted Classroom State" as Store
+participant "Activity SSE Hub" as Events
 
-Teacher -> TUI : Import Guided Notes successfully
-TUI -> Activity : Create activity
-Activity -> Record : Save preparation phase
-Activity --> TUI : Preparation view
-Activity --> SUI : Synchronized preparation / waiting message
+== Import creates the preparation activity ==
+Teacher -> TUI : Confirm validated Guided Notes import
+TUI -> Notes : Confirm snapshot and name
+Notes -> Coordinator : Commit current note and create activity
+Coordinator -> Store : Read current note and activity state
+Coordinator -> Coordinator : Archive ended activity; build new preparation activity
+Coordinator -> Store : Atomic encrypted save of note and activity
+Store --> Coordinator : Commit succeeds
+Coordinator -> Events : Publish activity ID and revision only
+Notes --> TUI : Import succeeded
+Events --> SUI : Preparation change notification
+SUI -> Activity : Fetch role-scoped current view
+Activity --> SUI : Waiting message; no answer area
 
+== Start and synchronize a round ==
 Teacher -> TUI : Select unused questions and duration
-TUI -> Activity : Validate selection and duration
-alt Valid preparation
-  Activity -> Record : Mark questions used and start round
-  Activity --> TUI : Shared countdown and selected questions
-  Activity --> SUI : Synchronized rush phase and selected questions
-else Invalid selection or duration
-  Activity --> TUI : Actionable Traditional Chinese error
-end
+TUI -> Activity : Start round
+Activity -> Coordinator : Enqueue teacher operation with server receive order
+Coordinator -> Coordinator : Validate phase, questions and minutes
+Coordinator -> Store : Save used questions, round and starting time
+Coordinator -> Events : Publish new revision
+Events --> TUI : Round started
+Events --> SUI : Rush phase notification
+SUI -> Activity : Fetch group-scoped view
+Activity --> SUI : Selected questions and shared remaining time
 
-opt Pause and resume
-  Teacher -> TUI : Pause round
-  TUI -> Activity : Pause shared countdown
-  Activity --> TUI : Paused with remaining time
-  Activity --> SUI : Paused; preserve drafts, disable submit and recall
-  Teacher -> TUI : Continue round
-  TUI -> Activity : Resume shared countdown
-  Activity --> TUI : Continue from remaining time
-  Activity --> SUI : Resume submissions
-end
-
-Student -> SUI : Submit one or more filled answers
-SUI -> Activity : Submit answers for this group
-Activity -> Activity : Check phase, deadline, group and answer validity
-alt Accept before deadline
-  Activity -> Ranking : Record remaining time and success-count snapshot
-  Ranking -> Record : Save submission and current order
-  Activity --> SUI : Submitted status; lock answer
-  Activity --> TUI : Group count, answers, times and ranks
-else Invalid, paused or after deadline
-  Activity --> SUI : Actionable error; preserve current answer state
-end
-
-opt Student recalls before round ends
-  Student -> SUI : Recall own submitted answer
-  SUI -> Activity : Recall this group's answer
-  Activity -> Ranking : Remove answer from current ranking
-  Activity --> SUI : Editable draft
-end
-
-alt Timer reaches zero or teacher ends round
-  Activity -> Record : Freeze round submissions
-  Activity --> TUI : Round-end results
-  Activity --> SUI : Read-only successful answers and groups
-  opt Teacher returns to preparation for another round
-    Teacher -> TUI : Return to preparation
-    TUI -> Activity : Change shared phase
-    Activity --> TUI : Preparation view
-    Activity --> SUI : Waiting message; completed rounds retained
+== Submit a batch atomically ==
+Student -> SUI : Submit valid filled answers with operation ID
+SUI -> Activity : Batch, activity ID and round ID
+Activity -> Coordinator : Enqueue with one server receive time and sequence
+Coordinator -> Coordinator : Validate request shape, authorization, phase and deadline
+alt Admitted request with at least one eligible answer
+  Coordinator -> Coordinator : Mark already-submitted or returned items as rejected
+  loop Eligible answers in displayed question order
+    Coordinator -> Coordinator : Snapshot current success count and rank this answer
+    Coordinator -> Coordinator : Update winner before next answer
   end
-else Teacher ends activity from preparation
-  Activity -> Record : Permanently close activity
-  Activity --> TUI : Activity summary and answer rates
-  Activity --> SUI : Read-only results
+  Coordinator -> Store : Atomic save of eligible answers and complete per-item receipt
+  Store --> Coordinator : Commit succeeds
+  Coordinator -> Events : Publish activity revision only
+  Activity --> SUI : Per-question receipt. Refresh current view for locks and status
+  Events --> TUI : Submission notification
+  TUI -> Activity : Fetch teacher snapshot
+  Activity --> TUI : Group counts, answers, receive times and ranks
+else All entries conflict
+  Activity --> SUI : Per-question reasons. No durable change
+else Invalid request or closed admission
+  Activity --> SUI : Actionable error. No durable change
 end
 
-Teacher -> TUI : Return selected answer
-TUI -> Activity : Reject group's answer
-Activity -> Ranking : Exclude returned answer; promote next eligible rank
-Activity -> Record : Save updated result and rates
-Activity --> TUI : Updated summary
-Activity --> SUI : Synchronized successful answer and group
+== Order teacher controls with submissions ==
+Teacher -> TUI : Pause or end round
+TUI -> Activity : Submit activity/round and expected phase revision
+Activity -> Coordinator : Enqueue with server receive time and sequence
+note over Coordinator
+Seal each receive tick after outstanding admissions resolve.
+Earlier eligible batches settle before the teacher action.
+Check phase revision inside the queue. Student writes only change view revision.
+At equal time, a valid saved pause/end precedes student submissions.
+Student batches tied on time use group code, then sequence.
+Settle the inclusive cutoff tick before the current deadline closes.
+end note
+Coordinator -> Store : Save phase and remaining time atomically
+Coordinator -> Events : Publish activity ID and view revision only
+Events --> SUI : Paused or round-end notification
+SUI -> Activity : Fetch permitted view
+Activity --> SUI : Paused draft state or read-only winners
+
+== Return and end the activity ==
+Teacher -> TUI : Return an answer in an allowed end view
+TUI -> Activity : Return group answer
+Activity -> Coordinator : Validate activity, phase, round and target
+Coordinator -> Coordinator : Lock returned answer and promote next rank
+Coordinator -> Store : Save result and rates atomically
+Coordinator -> Events : Publish updated revision only
+Events --> SUI : Result change notification
+SUI -> Activity : Fetch student-safe winners
+Activity --> SUI : Successful answers and groups only
+
+opt Teacher returns from round results to preparation
+  Teacher -> TUI : Prepare another round
+  TUI -> Activity : Change shared phase
+  Activity -> Coordinator : Serialize phase transition
+  Coordinator -> Store : Save preparation phase
+  Coordinator -> Events : Publish new revision
+  Events --> SUI : Waiting message; prior rounds retained
+end
+
+Teacher -> TUI : End activity from preparation
+TUI -> Activity : Finalize activity
+Activity -> Coordinator : Serialize finalization with note changes
+Coordinator -> Store : Save finalized activity atomically
+Coordinator -> Events : Publish final result revision only
+Events --> SUI : Activity-end notification
+SUI -> Activity : Fetch student-safe summary
+Activity --> SUI : Read-only winners; no submission controls
+
+== Restore after service restart ==
+Coordinator -> Store : Attempt a remaining-time checkpoint every four seconds
+alt Fresh sample commits
+  Store --> Coordinator : Extend countdown budget from saved sample
+  Coordinator -> Events : Notify authorized views to refresh the floor
+else Delay or failure reaches positive clock floor
+  Coordinator -> Coordinator : Hold time and reject new round mutations
+  Coordinator -> Events : Notify authorized views to refresh clock status
+  Coordinator -> Store : Retry checkpoint from held countdown
+  Store --> Coordinator : Commit sample and resume held clock
+  Coordinator -> Events : Notify authorized views to refresh clock status
+end
+Store --> Activity : Load encrypted versioned classroom state on startup
+Activity -> Activity : Convert running rounds to paused at saved remaining time
+Activity -> Store : Persist paused state and new phase revision before serving
+Teacher -> Activity : Reauthenticate and explicitly continue
+Activity -> Coordinator : Resume from saved remaining time
+Coordinator -> Store : Save running phase and fresh checkpoint
+Coordinator -> Events : Publish resumed revision
+
+== Coalesce authorized view refreshes ==
+Events --> SUI : Invalidate current view
+SUI -> Activity : Start one GET for this authenticated session
+alt Changed activity or revision, reconnect, or local commit
+  SUI -> SUI : Retire older request immediately and coalesce triggers
+  SUI -> Activity : Start one replacement GET
+  opt Retired response arrives late
+    Activity --> SUI : Late response or error
+    SUI -> SUI : Ignore retired request completion
+  end
+  Activity --> SUI : Apply the authorized replacement view
+else Repeated same-revision hints
+  Events --> SUI : Mark one trailing refresh without canceling
+  Activity --> SUI : Apply the current authorized response
+  SUI -> Activity : Fetch once for the pending hints
+else Current GET reaches 800 ms
+  SUI -> SUI : Retire and cancel. Keep controls disabled.
+  note right of SUI
+    Run pending refresh immediately or retry after 250 ms.
+    Session teardown cancels timers and retires the request.
+  end note
+  SUI -> Activity : Start one replacement or scheduled retry
+end
+
+== Restore a same-page draft after refresh ==
+Student -> SUI : Refresh original authenticated page
+SUI -> SUI : Reacquire page Web Lock and restore 001 session
+SUI -> Activity : Confirm same activity, group and active round
+opt Same page/session and round is rushing or paused
+  SUI -> SUI : Restore page-scoped sessionStorage draft
+else New page, login, identity or ended round
+  SUI -> SUI : Clear draft; do not expose text
+end
 @enduml

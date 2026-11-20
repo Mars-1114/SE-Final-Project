@@ -6,35 +6,64 @@ actor Student
 component "老師活動介面" as TeacherUI
 component "學生活動介面" as StudentUI
 component "001 登入與組別驗證" as Auth
-component "搶答活動協調" as Activity
-component "共同階段與倒數" as PhaseClock
-component "答案提交與順位" as Answers
-component "結果與作答率" as Summary
-database "目前學習單與活動紀錄" as Store
+component "002 學習單匯入／管理" as Notes
+component "搶答活動服務" as Activity
+component "課堂狀態變更協調器" as Coordinator
+component "共同倒數與持久檢查點" as Clock
+component "活動事件 SSE" as Events
+component "學生分頁草稿" as Drafts
+database "加密課堂狀態\n目前學習單＋目前／封存活動" as Store
 
 Teacher --> TeacherUI : 準備／開始／暫停／結束／退回
 Student --> StudentUI : 檢視／填答／提交／收回
-TeacherUI --> Auth : 驗證老師身分
-StudentUI --> Auth : 驗證學生身分與組別
-TeacherUI --> Activity : 管理階段與回合
-StudentUI --> Activity : 取得目前階段與本組資料
-Activity --> PhaseClock : 同步階段及剩餘時間
-Activity --> Answers : 接受有效提交並更新順位
-Activity --> Summary : 產生摘要與作答率
-Activity --> Store : 讀取題目／保存活動狀態
-Answers --> Store : 保存組別提交與狀態
-Summary --> Store : 彙總已選題及組別資料
+TeacherUI --> Auth : 驗證老師分頁
+StudentUI --> Auth : 驗證學生分頁與組別
+TeacherUI --> Notes : 匯入學習單
+Notes --> Coordinator : 同一筆提交建立新活動
+TeacherUI --> Activity : 使用階段版本管理回合
+StudentUI --> Activity : 取得本組狀態／提交答案
+Notes --> Activity : 確認教材是否仍被活動使用
+Activity --> Auth : 每次讀寫驗證登入身分
+Activity --> Coordinator : 封存接收時間戳並排序變更
+Clock --> Coordinator : 依成功保存值推進倒數
+Coordinator --> Store : 原子保存加密課堂狀態
+Activity --> Events : 發布非敏感版本通知
+Events --> TeacherUI : 活動狀態已更新
+Events --> StudentUI : 活動狀態已更新
+TeacherUI --> Activity : 取得老師專用快照
+StudentUI --> Activity : 取得依階段與組別過濾的快照
+StudentUI --> Drafts : 依頁面／活動／回合存取草稿
 
-note bottom of Activity
-匯入成功後進入準備。
-準備、搶答、結束同步至所有有效頁面。
-開始過的題目在同一活動不可再次選用。
+note bottom of Coordinator
+匯入新教材、封存舊活動及建立新準備活動同筆保存。
+格式有效的批次逐題檢查衝突，依顯示順序一次保存有效答案與回覆。
+截止時點或之前收到的合格批次完整處理後才結束回合。
+同時間先處理有效暫停或提前結束，學生批次依組別代碼。
+end note
+
+note bottom of Store
+沿用 002 加密檔案與登入工作階段。
+服務重啟後，進行中回合以最後檢查點恢復為暫停。
+舊活動只封存，不提供查詢介面。
+end note
+
+note bottom of Clock
+每四秒嘗試保存倒數。
+最後保存值最多支撐五秒倒數，耗盡時暫停推進。
+保存恢復後從停住的時間繼續。
+end note
+
+note top of Events
+客戶端每個登入同時只查詢一次活動狀態。
+新版通知立即取代舊查詢。
+同版通知合併為一次後續查詢。
+目前查詢以 800 毫秒為逾時上限。
 end note
 
 note bottom of StudentUI
 準備只顯示等待訊息。
-搶答只顯示本輪題目與本組答案狀態。
-結束只公開各題成功答案與組別。
-學生不會看到組別數、他組答案或順位。
+搶答只顯示本輪題目及本組狀態。
+結束只公開成功答案與組別。
+搶答時不公開他組答案。結束時不公開提交明細、數量或順位。
 end note
 @enduml

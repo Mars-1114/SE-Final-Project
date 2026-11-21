@@ -6,6 +6,8 @@ import StudentPage from "./pages/StudentPage";
 import TeacherPage from "./pages/TeacherPage";
 import type { SafeIdentity } from "../shared/auth-contracts";
 import { AUTH_MESSAGES, SESSION_REPLACED_CODE } from "../shared/auth-contracts";
+import { clearStudentDraftsForPage } from "./buzzer-activity/student-drafts.js";
+import { useBuzzerActivity } from "./buzzer-activity/activity-events.js";
 
 type ViewState =
   | { kind: "checking" }
@@ -18,6 +20,7 @@ export default function App() {
   const [pageIdentity] = useState(() => new PageIdentityManager());
   const eventSource = useRef<EventSource | null>(null);
   const restoreGeneration = useRef(0);
+  const lastPageId = useRef<string | null>(null);
 
   const closeEventSource = useCallback(() => {
     eventSource.current?.close();
@@ -44,6 +47,8 @@ export default function App() {
     // The page may have entered BFCache while Web Locks was still resolving.
     // A stale acquisition must never start session recovery or open an event stream.
     if (generation !== restoreGeneration.current || pageIdentity.currentPageId !== pageId) return;
+    if (lastPageId.current && lastPageId.current !== pageId) clearStudentDraftsForPage(lastPageId.current);
+    lastPageId.current = pageId;
 
     try {
       const identity = await restoreSession(pageId);
@@ -54,6 +59,7 @@ export default function App() {
       const endSession = () => {
         source.close();
         if (eventSource.current === source) eventSource.current = null;
+        clearStudentDraftsForPage(pageId);
         if (generation === restoreGeneration.current && pageIdentity.currentPageId === pageId) {
           setView({ kind: "login", pageId, message: AUTH_MESSAGES.sessionReplaced });
         }
@@ -71,6 +77,7 @@ export default function App() {
             ) {
               source.close();
               if (eventSource.current === source) eventSource.current = null;
+              clearStudentDraftsForPage(pageId);
               setView({ kind: "login", pageId, message: error.message });
             }
           });
@@ -78,6 +85,7 @@ export default function App() {
     } catch (error) {
       if (generation !== restoreGeneration.current) return;
       if (error instanceof ApiClientError && (error.status === 401 || error.status === 409)) {
+        clearStudentDraftsForPage(pageId);
         setView({
           kind: "login",
           pageId,
@@ -88,6 +96,13 @@ export default function App() {
       }
     }
   }, [closeEventSource, pageIdentity]);
+
+  const activityUnauthorized = useCallback((pageId: string) => {
+    clearStudentDraftsForPage(pageId);
+    setView((current) => current.kind === "authenticated" && current.pageId === pageId
+      ? { kind: "login", pageId, message: AUTH_MESSAGES.sessionReplaced }
+      : current);
+  }, []);
 
   useEffect(() => {
     const handlePageHide = () => {
@@ -173,11 +188,7 @@ export default function App() {
                     </button>
                   </div>
                 ) : view.kind === "authenticated" ? (
-                  view.identity.role === "teacher" ? (
-                    <TeacherPage identity={view.identity} pageId={view.pageId} />
-                  ) : (
-                    <StudentPage identity={view.identity} />
-                  )
+                  <AuthenticatedWorkspace view={view} onUnauthorized={activityUnauthorized} />
                 ) : (
                   <section className="rounded-[28px] border border-[#e3e8e0] bg-white p-7 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:p-10">
                     <div className="mb-7 inline-flex items-center gap-2 rounded-full bg-[#edf4ed] px-3.5 py-2 text-xs font-bold text-[#44624e]">
@@ -244,5 +255,30 @@ export default function App() {
       </div>
     </main>
   );
+}
+
+type AuthenticatedView = Extract<ViewState, { kind: "authenticated" }>;
+
+function AuthenticatedWorkspace({ view, onUnauthorized }: { view: AuthenticatedView; onUnauthorized: (pageId: string) => void }) {
+  const handleUnauthorized = useCallback(() => onUnauthorized(view.pageId), [onUnauthorized, view.pageId]);
+  const activity = useBuzzerActivity(view.pageId, view.identity.accountId, handleUnauthorized);
+  if (view.identity.role === "teacher") {
+    return <TeacherPage
+      identity={view.identity}
+      pageId={view.pageId}
+      activityView={activity.view}
+      activityRecovering={activity.recovering}
+      activityMessage={activity.message}
+      onActivityRefresh={activity.refreshAfterMutation}
+    />;
+  }
+  return <StudentPage
+    identity={view.identity}
+    pageId={view.pageId}
+    activityView={activity.view}
+    activityRecovering={activity.recovering}
+    activityMessage={activity.message}
+    onActivityRefresh={activity.refreshAfterMutation}
+  />;
 }
 

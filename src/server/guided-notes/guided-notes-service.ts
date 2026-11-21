@@ -7,10 +7,12 @@ import type {
 import type { ActiveTeacherSession } from "../auth/require-teacher-session.js";
 import {
   EncryptedGuidedNotesStore,
+  type ClassroomAggregate,
   type CurrentGuidedNotesRecord,
   type CurrentGuidedNotesState,
   type CurrentGuidedNotesStore,
 } from "./encrypted-guided-notes-store.js";
+import { createBuzzerActivity } from "../buzzer-activity/activity-model.js";
 import {
   GoogleSheetsReader,
   GoogleSheetsSourceError,
@@ -22,6 +24,7 @@ import {
   type GuidedNotesSnapshot,
 } from "./import-preview-registry.js";
 import { parseGuidedNotesWorkbook } from "./marker-parser.js";
+import { ClassroomMutationCoordinator } from "../classroom-mutation-coordinator.js";
 
 export interface GuidedNotesSourceReader {
   read(url: string): Promise<{ documentId: string; workbook: GoogleSheetsWorkbook }>;
@@ -31,22 +34,15 @@ export interface ActivityUseGuard {
   isInUse(): Promise<boolean> | boolean;
 }
 
-export class GuidedNotesMutationCoordinator {
-  private tail: Promise<void> = Promise.resolve();
-
-  run<T>(operation: () => Promise<T>): Promise<T> {
-    const result = this.tail.then(operation, operation);
-    this.tail = result.then(() => undefined, () => undefined);
-    return result;
-  }
-}
+/** Backwards-compatible name for callers that only use the Guided Notes service. */
+export class GuidedNotesMutationCoordinator extends ClassroomMutationCoordinator {}
 
 export interface GuidedNotesServiceOptions {
   store?: CurrentGuidedNotesStore;
   sourceReader?: GuidedNotesSourceReader;
   registry?: ImportPreviewRegistry;
   activityUseGuard?: ActivityUseGuard;
-  coordinator?: GuidedNotesMutationCoordinator;
+  coordinator?: ClassroomMutationCoordinator;
   now?: () => number;
 }
 
@@ -90,7 +86,7 @@ export class GuidedNotesService {
   readonly sourceReader: GuidedNotesSourceReader;
   readonly registry: ImportPreviewRegistry;
   readonly activityUseGuard: ActivityUseGuard;
-  readonly coordinator: GuidedNotesMutationCoordinator;
+  readonly coordinator: ClassroomMutationCoordinator;
   private readonly now: () => number;
 
   constructor(options: GuidedNotesServiceOptions = {}) {
@@ -98,7 +94,7 @@ export class GuidedNotesService {
     this.sourceReader = options.sourceReader ?? new GoogleSheetsReader();
     this.registry = options.registry ?? new ImportPreviewRegistry();
     this.activityUseGuard = options.activityUseGuard ?? { isInUse: () => false };
-    this.coordinator = options.coordinator ?? new GuidedNotesMutationCoordinator();
+    this.coordinator = options.coordinator ?? new ClassroomMutationCoordinator();
     this.now = options.now ?? Date.now;
   }
 
@@ -188,11 +184,13 @@ export class GuidedNotesService {
     return this.coordinator.run(async () => {
       ensureTeacher(session, ensureActive);
       const preview = this.getPreview(previewId, session);
-      const state = await this.readState();
+      const aggregate = await this.readAggregate();
+      const state = aggregate?.guidedNotesState ?? await this.readState();
       if (state.revision !== preview.expectedRevision) throw error("STALE_CURRENT_NOTE");
       await this.ensureNotInUse();
       ensureTeacher(session, ensureActive);
-      const currentAfterWait = await this.readState();
+      const aggregateAfterWait = await this.readAggregate();
+      const currentAfterWait = aggregateAfterWait?.guidedNotesState ?? await this.readState();
       if (currentAfterWait.revision !== preview.expectedRevision) throw error("STALE_CURRENT_NOTE");
       ensureTeacher(session, ensureActive);
       let acceptedPreview: GuidedNotesSnapshot;
@@ -209,7 +207,19 @@ export class GuidedNotesService {
         questions: acceptedPreview.questions,
       };
       const next: CurrentGuidedNotesState = { revision: createRevision(), currentNote: record };
-      await this.saveState(next);
+      if (aggregateAfterWait && this.store.saveAggregate) {
+        const activity = createBuzzerActivity(record, this.now());
+        const nextAggregate: ClassroomAggregate = {
+          ...aggregateAfterWait,
+          classroomRevision: randomBytes(18).toString("base64url"),
+          guidedNotesState: next,
+          currentActivityId: activity.id,
+          activities: [...aggregateAfterWait.activities, activity],
+        };
+        await this.store.saveAggregate(nextAggregate);
+      } else {
+        await this.saveState(next);
+      }
       return toStateDto(next);
     });
   }
@@ -300,6 +310,12 @@ export class GuidedNotesService {
 
   private async readState(): Promise<CurrentGuidedNotesState> {
     try { return await this.store.readState(); }
+    catch { throw error("STORAGE_UNAVAILABLE"); }
+  }
+
+  private async readAggregate(): Promise<ClassroomAggregate | undefined> {
+    if (!this.store.readAggregate) return undefined;
+    try { return await this.store.readAggregate(); }
     catch { throw error("STORAGE_UNAVAILABLE"); }
   }
 

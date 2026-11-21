@@ -6,12 +6,21 @@ import { createAuthRouter } from "./auth/auth-routes.js";
 import { AuthService } from "./auth/auth-service.js";
 import { SessionRegistry } from "./sessions/session-registry.js";
 import { createGuidedNotesRouter } from "./guided-notes/guided-notes-routes.js";
+import { GuidedNotesService } from "./guided-notes/guided-notes-service.js";
+import { EncryptedGuidedNotesStore, type CurrentGuidedNotesStore } from "./guided-notes/encrypted-guided-notes-store.js";
+import { ClassroomMutationCoordinator } from "./classroom-mutation-coordinator.js";
+import { BuzzerActivityService, type ClassroomAggregatePort } from "./buzzer-activity/buzzer-activity-service.js";
+import { recoverRunningRounds } from "./buzzer-activity/activity-clock.js";
+import { createBuzzerActivityRouter } from "./buzzer-activity/buzzer-activity-routes.js";
 
 export interface CreateAppOptions {
   accountFilePath?: string;
   accounts?: AccountRecord[];
   sessionRegistry?: SessionRegistry;
   guidedNotesRouter?: Router;
+  buzzerActivityRouter?: Router;
+  guidedNotesStore?: CurrentGuidedNotesStore;
+  mutationCoordinator?: ClassroomMutationCoordinator;
 }
 
 export async function createApp(options: CreateAppOptions = {}) {
@@ -22,6 +31,28 @@ export async function createApp(options: CreateAppOptions = {}) {
       );
   const sessionRegistry = options.sessionRegistry ?? new SessionRegistry();
   const authService = new AuthService(accountStore, sessionRegistry);
+  const classroomStore = options.guidedNotesStore ?? new EncryptedGuidedNotesStore();
+  const mutationCoordinator = options.mutationCoordinator ?? new ClassroomMutationCoordinator();
+  if (!classroomStore.readAggregate || !classroomStore.saveAggregate) {
+    throw new Error("The classroom store must support versioned aggregate reads and writes.");
+  }
+  const aggregateStore = classroomStore as ClassroomAggregatePort;
+  const groupCodes = [...new Set(accountStore.listServerRecords()
+    .filter((account) => account.role === "student" && account.groupId !== null)
+    .map((account) => account.groupId!))];
+  const activityService = new BuzzerActivityService({
+    store: aggregateStore,
+    coordinator: mutationCoordinator,
+    groups: groupCodes,
+  });
+  if (options.guidedNotesStore || process.env.GUIDED_NOTES_ENCRYPTION_KEY) {
+    await recoverRunningRounds(aggregateStore, mutationCoordinator);
+  }
+  const guidedNotesService = new GuidedNotesService({
+    store: classroomStore,
+    coordinator: mutationCoordinator,
+    activityUseGuard: activityService,
+  });
   const app = express();
 
   app.disable("x-powered-by");
@@ -29,9 +60,10 @@ export async function createApp(options: CreateAppOptions = {}) {
     response.setHeader("Cache-Control", "no-store");
     next();
   });
-  app.use(express.json({ limit: "8kb", strict: true }));
+  app.use(express.json({ limit: "256kb", strict: true }));
   app.use("/api/auth", createAuthRouter(authService, sessionRegistry));
-  app.use("/api/guided-notes", options.guidedNotesRouter ?? createGuidedNotesRouter({ sessions: sessionRegistry }));
+  app.use("/api/guided-notes", options.guidedNotesRouter ?? createGuidedNotesRouter({ sessions: sessionRegistry, service: guidedNotesService }));
+  app.use("/api/buzzer-activity", options.buzzerActivityRouter ?? createBuzzerActivityRouter({ sessions: sessionRegistry, service: activityService }));
   app.use((_request, response) => {
     response.status(404).json({ error: "找不到此服務。" });
   });
@@ -44,5 +76,9 @@ export async function createApp(options: CreateAppOptions = {}) {
   });
 
   app.locals.sessionRegistry = sessionRegistry;
+  app.locals.classroomStore = classroomStore;
+  app.locals.mutationCoordinator = mutationCoordinator;
+  app.locals.guidedNotesService = guidedNotesService;
+  app.locals.buzzerActivityService = activityService;
   return app;
 }

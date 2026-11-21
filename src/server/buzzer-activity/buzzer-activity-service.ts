@@ -1,0 +1,869 @@
+import { createHash, randomUUID } from "node:crypto";
+import type { SafeIdentity } from "../../shared/auth-contracts.js";
+import type {
+  BuzzerActivityErrorCode,
+  BuzzerClockDto,
+  BuzzerPhaseCommandRequest,
+  BuzzerSubmissionReceipt,
+  BuzzerSubmissionReceiptItem,
+  RecallBuzzerAnswerRequest,
+  ReturnBuzzerAnswerRequest,
+  SubmitBuzzerAnswersRequest,
+  BuzzerWinnerDto,
+  StartBuzzerRoundRequest,
+  StudentBuzzerActivityView,
+  TeacherBuzzerActivityView,
+  TeacherSubmissionDto,
+} from "../../shared/buzzer-activity-contracts.js";
+import type { ClassroomAggregate } from "../guided-notes/encrypted-guided-notes-store.js";
+import type { CurrentGuidedNotesStore } from "../guided-notes/encrypted-guided-notes-store.js";
+import type { ClassroomMutationCoordinator } from "../classroom-mutation-coordinator.js";
+import { ActivityClock } from "./activity-clock.js";
+import { ActivityEventHub } from "./activity-event-hub.js";
+import { ActivityOperationCoordinator, type ReservedActivityOperation } from "./operation-coordinator.js";
+import { countSuccessfulAnswers, currentWinner, rankSubmissions } from "./activity-ranking.js";
+import { summarizeActivity } from "./activity-summary.js";
+import {
+  BuzzerActivityModelError,
+  createRound,
+  createRevision,
+  findCurrentRound,
+  type BuzzerActivityRecord,
+  type BuzzerRound,
+  type GroupSubmission,
+} from "./activity-model.js";
+
+export interface ClassroomAggregatePort extends CurrentGuidedNotesStore {
+  readAggregate(): Promise<ClassroomAggregate>;
+  saveAggregate(aggregate: ClassroomAggregate): Promise<void>;
+}
+
+export class BuzzerActivityServiceError extends Error {
+  constructor(
+    readonly status: number,
+    readonly code: BuzzerActivityErrorCode,
+    message: string,
+    readonly results?: BuzzerSubmissionReceiptItem[],
+  ) {
+    super(message);
+    this.name = "BuzzerActivityServiceError";
+  }
+}
+
+export interface BuzzerActivityServiceOptions {
+  store: ClassroomAggregatePort;
+  coordinator: ClassroomMutationCoordinator;
+  now?: () => number;
+  nowMonotonic?: () => number;
+  groups?: string[];
+  eventHub?: ActivityEventHub;
+  clock?: ActivityClock;
+}
+
+/** Server-owned access to the one current activity in the encrypted classroom aggregate. */
+export class BuzzerActivityService {
+  readonly store: ClassroomAggregatePort;
+  readonly coordinator: ClassroomMutationCoordinator;
+  readonly groups: string[];
+  readonly eventHub: ActivityEventHub;
+  readonly clock: ActivityClock;
+  readonly operations = new ActivityOperationCoordinator();
+  private readonly now: () => number;
+  private clockTickPending = false;
+
+  constructor(options: BuzzerActivityServiceOptions) {
+    this.store = options.store;
+    this.coordinator = options.coordinator;
+    this.now = options.now ?? Date.now;
+    this.groups = [...new Set(options.groups ?? ["G01", "G02"])].sort();
+    this.eventHub = options.eventHub ?? new ActivityEventHub();
+    this.clock = options.clock ?? new ActivityClock({
+      nowMonotonic: options.nowMonotonic,
+      nowWall: this.now,
+      onTick: () => this.tickClock(),
+    });
+  }
+
+  async readAggregate(): Promise<ClassroomAggregate> {
+    try { return await this.store.readAggregate(); }
+    catch { throw failure(503, "STORAGE_UNAVAILABLE", "搶答資料目前無法讀取，請稍後重試。"); }
+  }
+
+  async getCurrentActivity(): Promise<BuzzerActivityRecord | null> {
+    const aggregate = await this.readAggregate();
+    if (!aggregate.currentActivityId) return null;
+    const activity = aggregate.activities.find((item) => isActivity(item) && item.id === aggregate.currentActivityId);
+    return activity && isActivity(activity) ? structuredClone(activity) : null;
+  }
+
+  async isInUse(): Promise<boolean> {
+    const current = await this.getCurrentActivity();
+    return current !== null && current.phase !== "finished";
+  }
+
+  async commitActivity(
+    activity: BuzzerActivityRecord,
+    options: { currentActivityId?: string | null } = {},
+  ): Promise<ClassroomAggregate> {
+    const aggregate = await this.readAggregate();
+    const next: ClassroomAggregate = {
+      ...aggregate,
+      classroomRevision: randomUUID(),
+      currentActivityId: options.currentActivityId === undefined ? aggregate.currentActivityId : options.currentActivityId,
+      activities: aggregate.activities.map((item) => isActivity(item) && item.id === activity.id ? activity : item),
+    };
+    if (!aggregate.activities.some((item) => isActivity(item) && item.id === activity.id)) {
+      next.activities = [...aggregate.activities, activity];
+    }
+    await this.store.saveAggregate(next);
+    return next;
+  }
+
+  async getCurrentRound(activity: BuzzerActivityRecord): Promise<ReturnType<typeof findCurrentRound>> {
+    return findCurrentRound(activity);
+  }
+
+  currentTime(): number {
+    return this.now();
+  }
+
+  async getCurrentView(identity: SafeIdentity): Promise<TeacherBuzzerActivityView | StudentBuzzerActivityView> {
+    const aggregate = await this.readAggregate();
+    const activity = currentActivityFrom(aggregate);
+    if (identity.role === "teacher") {
+      return { role: "teacher", activity: activity ? this.toTeacherView(activity) : null };
+    }
+    return { role: "student", activity: activity ? this.toStudentView(activity, identity.groupId ?? "") : null };
+  }
+
+  startRound(
+    identity: SafeIdentity,
+    request: StartBuzzerRoundRequest,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.coordinator.run(async () => {
+      requireTeacher(identity);
+      requireActive(ensureActive);
+      const aggregate = await this.readAggregate();
+      const current = requireCurrentActivity(aggregate, request.activityId);
+      requirePhaseRevision(current, request.expectedPhaseRevision);
+      let transition: ReturnType<typeof createRound>;
+      try { transition = createRound(current, request.questionNumbers, request.durationMinutes, this.now()); }
+      catch (cause) { throw mapModelError(cause); }
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, transition.activity);
+      this.clock.start(transition.round.id, transition.round.remainingAtCheckpointMs);
+      this.notify(transition.activity);
+      return { role: "teacher", activity: this.toTeacherView(transition.activity) };
+    });
+  }
+
+  pauseRound(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    roundId: string,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.changeRoundPhase(identity, request, roundId, "pause", ensureActive);
+  }
+
+  continueRound(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    roundId: string,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.changeRoundPhase(identity, request, roundId, "continue", ensureActive);
+  }
+
+  endRound(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    roundId: string,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.changeRoundPhase(identity, request, roundId, "end", ensureActive);
+  }
+
+  finishActivity(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.coordinator.run(async () => {
+      requireTeacher(identity);
+      requireActive(ensureActive);
+      const aggregate = await this.readAggregate();
+      const current = requireCurrentActivity(aggregate, request.activityId);
+      requirePhaseRevision(current, request.expectedPhaseRevision);
+      if (current.phase !== "preparing") throw failure(409, "INVALID_PHASE", "目前階段無法結束活動。");
+      const next: BuzzerActivityRecord = {
+        ...current,
+        phase: "finished",
+        finalizedAt: new Date(this.now()).toISOString(),
+        revision: createRevision(),
+        phaseRevision: createRevision(),
+      };
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, next);
+      this.notify(next);
+      return { role: "teacher", activity: this.toTeacherView(next) };
+    });
+  }
+
+  returnToPreparation(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.coordinator.run(async () => {
+      requireTeacher(identity);
+      requireActive(ensureActive);
+      const aggregate = await this.readAggregate();
+      const current = requireCurrentActivity(aggregate, request.activityId);
+      requirePhaseRevision(current, request.expectedPhaseRevision);
+      if (current.phase !== "round-ended") throw failure(409, "INVALID_PHASE", "目前階段無法返回準備。");
+      const next = { ...current, phase: "preparing" as const, revision: createRevision(), phaseRevision: createRevision() };
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, next);
+      this.notify(next);
+      return { role: "teacher", activity: this.toTeacherView(next) };
+    });
+  }
+
+  submitAnswers(
+    identity: SafeIdentity,
+    roundId: string,
+    requestValue: unknown,
+    ensureActive: () => boolean,
+  ): Promise<BuzzerSubmissionReceipt> {
+    const reservation = this.operations.reserve(this.clock.monotonicNow(), identity.groupId ?? "");
+    const receivedAtWall = this.now();
+    const request = validateSubmissionRequest(requestValue);
+    const receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
+    const deadlineAt = this.clock.deadlineAt(roundId);
+    return this.operations.enqueue("student-batch", identity.groupId ?? "", reservation, () =>
+      this.persistSubmissionBatch(identity, roundId, request, reservation, receivedAtWall, receiveClock, deadlineAt, ensureActive));
+  }
+
+  recallAnswer(
+    identity: SafeIdentity,
+    roundId: string,
+    questionNumber: string,
+    requestValue: unknown,
+    ensureActive: () => boolean,
+  ): Promise<void> {
+    const reservation = this.operations.reserve(this.clock.monotonicNow(), identity.groupId ?? "");
+    const receivedAtWall = this.now();
+    const request = validateRecallRequest(requestValue);
+    const receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
+    const deadlineAt = this.clock.deadlineAt(roundId);
+    return this.operations.enqueue("recall", identity.groupId ?? "", reservation, async () => {
+      requireStudent(identity);
+      requireActive(ensureActive);
+      return this.coordinator.run(async () => {
+        const aggregate = await this.readAggregate();
+        const activity = requireCurrentActivity(aggregate, request.activityId);
+        const round = activity.rounds.find((candidate) => candidate.id === roundId);
+        if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
+        validateRoundAdmission(activity, round, reservation, receiveClock, deadlineAt);
+        const groupCode = identity.groupId!;
+        const records = round.submissions.filter((item) => item.groupCode === groupCode && item.questionNumber === questionNumber);
+        const latest = records[records.length - 1];
+        if (latest?.status === "returned") throw failure(409, "ANSWER_RETURNED", "老師已退回此題，無法再次送出或收回。");
+        if (!latest || latest.status !== "submitted") throw failure(409, "SUBMISSION_CLOSED", "目前沒有可收回的已送出答案。");
+        const nextRound: BuzzerRound = {
+          ...round,
+          submissions: round.submissions.map((item) => item.id === latest.id
+            ? { ...item, status: "recalled" as const, answerText: null, recalledAt: new Date(receivedAtWall).toISOString() }
+            : item),
+        };
+        const next = { ...activity, revision: createRevision(), rounds: activity.rounds.map((item) => item.id === round.id ? nextRound : item) };
+        requireActive(ensureActive);
+        await this.saveActivity(aggregate, next);
+        this.notify(next);
+      });
+    });
+  }
+
+  returnAnswer(
+    identity: SafeIdentity,
+    requestValue: unknown,
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    requireTeacher(identity);
+    const request = validateReturnRequest(requestValue);
+    return this.coordinator.run(async () => {
+      requireActive(ensureActive);
+      const aggregate = await this.readAggregate();
+      const activity = requireCurrentActivity(aggregate, request.activityId);
+      if (request.expectedRevision !== activity.revision) throw failure(409, "STALE_REVISION", "活動內容已更新，請重新載入後再操作。");
+      const round = activity.rounds.find((candidate) => candidate.id === request.roundId);
+      if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
+      const allowed = ((activity.phase === "rushing" || activity.phase === "paused") && round.id === activity.currentRoundId) ||
+        ((activity.phase === "round-ended" || activity.phase === "finished") && round.status === "ended");
+      if (!allowed) throw failure(409, "INVALID_PHASE", "目前階段無法退回答案。");
+      const submission = round.submissions.find((item) =>
+        item.groupCode === request.groupCode && item.questionNumber === request.questionNumber && item.status === "submitted");
+      if (!submission) throw failure(409, "SUBMISSION_CLOSED", "找不到可退回的已提交答案。");
+      const nextRound: BuzzerRound = {
+        ...round,
+        submissions: round.submissions.map((item) => item.id === submission.id
+          ? { ...item, status: "returned" as const, returnedAt: new Date(this.now()).toISOString() }
+          : item),
+      };
+      const next = { ...activity, revision: createRevision(), rounds: activity.rounds.map((item) => item.id === round.id ? nextRound : item) };
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, next);
+      this.notify(next);
+      return { role: "teacher", activity: this.toTeacherView(next) };
+    });
+  }
+
+  dispose(): void {
+    this.clock.dispose();
+    this.eventHub.close();
+  }
+
+  private async changeRoundPhase(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    roundId: string,
+    action: "pause" | "continue" | "end",
+    ensureActive: () => boolean,
+  ): Promise<TeacherBuzzerActivityView> {
+    const reservation = this.operations.reserve(this.clock.monotonicNow());
+    return this.operations.enqueue("teacher-control", "", reservation, () =>
+      this.mutateRoundPhase(identity, request, roundId, action, ensureActive, reservation));
+  }
+
+  private async mutateRoundPhase(
+    identity: SafeIdentity,
+    request: BuzzerPhaseCommandRequest,
+    roundId: string,
+    action: "pause" | "continue" | "end",
+    ensureActive: () => boolean,
+    reservation: ReservedActivityOperation,
+  ): Promise<TeacherBuzzerActivityView> {
+    return this.coordinator.run(async () => {
+      requireTeacher(identity);
+      requireActive(ensureActive);
+      const aggregate = await this.readAggregate();
+      const current = requireCurrentActivity(aggregate, request.activityId);
+      requirePhaseRevision(current, request.expectedPhaseRevision);
+      const round = current.rounds.find((candidate) => candidate.id === roundId);
+      if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
+      const deadlineAt = this.clock.deadlineAt(round.id);
+      if ((action === "pause" || action === "end") && current.phase === "rushing" &&
+        deadlineAt !== undefined && reservation.receivedAtMonotonic > deadlineAt) {
+        const endedAt = new Date(this.now()).toISOString();
+        const endedRound: BuzzerRound = {
+          ...round,
+          status: "ended",
+          remainingAtCheckpointMs: 0,
+          checkpointedAt: endedAt,
+          endedAt,
+        };
+        const timedOut: BuzzerActivityRecord = {
+          ...current,
+          phase: "round-ended",
+          revision: createRevision(),
+          phaseRevision: createRevision(),
+          rounds: current.rounds.map((candidate) => candidate.id === roundId ? endedRound : candidate),
+        };
+        requireActive(ensureActive);
+        await this.saveActivity(aggregate, timedOut);
+        this.clock.stop(round.id);
+        this.notify(timedOut);
+        throw failure(409, "INVALID_PHASE", "搶答時間已結束，本輪已自動結束。");
+      }
+      let nextRound: BuzzerRound;
+      let nextPhase: BuzzerActivityRecord["phase"];
+      if (action === "pause") {
+        if (current.phase !== "rushing" || round.status !== "running") throw failure(409, "INVALID_PHASE", "目前階段無法暫停。");
+        const clock = this.clock.snapshotAt(round.id, reservation.receivedAtMonotonic);
+        if (clock?.storageBlocked) throw failure(503, "STORAGE_UNAVAILABLE", "搶答計時儲存尚未恢復，請稍後重試。");
+        nextRound = { ...round, status: "paused", remainingAtCheckpointMs: clock?.remainingTimeMs ?? round.remainingAtCheckpointMs, checkpointedAt: new Date(this.now()).toISOString() };
+        nextPhase = "paused";
+      } else if (action === "continue") {
+        if (current.phase !== "paused" || round.status !== "paused") throw failure(409, "INVALID_PHASE", "目前階段無法繼續。");
+        nextRound = { ...round, status: "running", checkpointedAt: new Date(this.now()).toISOString() };
+        nextPhase = "rushing";
+      } else {
+        if ((current.phase !== "rushing" && current.phase !== "paused") || round.status === "ended") throw failure(409, "INVALID_PHASE", "目前階段無法結束本輪。");
+        const clock = this.clock.snapshotAt(round.id, reservation.receivedAtMonotonic);
+        if (clock?.storageBlocked) throw failure(503, "STORAGE_UNAVAILABLE", "搶答計時儲存尚未恢復，請稍後重試。");
+        nextRound = { ...round, status: "ended", remainingAtCheckpointMs: clock?.remainingTimeMs ?? round.remainingAtCheckpointMs, checkpointedAt: new Date(this.now()).toISOString(), endedAt: new Date(this.now()).toISOString() };
+        nextPhase = "round-ended";
+      }
+      const next: BuzzerActivityRecord = {
+        ...current,
+        phase: nextPhase,
+        revision: createRevision(),
+        phaseRevision: createRevision(),
+        rounds: current.rounds.map((candidate) => candidate.id === roundId ? nextRound : candidate),
+      };
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, next);
+      if (action === "continue") this.clock.start(round.id, nextRound.remainingAtCheckpointMs);
+      else this.clock.stop(round.id);
+      this.notify(next);
+      return { role: "teacher", activity: this.toTeacherView(next) };
+    });
+  }
+
+  private async saveActivity(aggregate: ClassroomAggregate, activity: BuzzerActivityRecord): Promise<void> {
+    const next: ClassroomAggregate = {
+      ...aggregate,
+      classroomRevision: createRevision(),
+      activities: aggregate.activities.map((item) => isActivity(item) && item.id === activity.id ? activity : item),
+    };
+    try { await this.store.saveAggregate(next); }
+    catch { throw failure(503, "STORAGE_UNAVAILABLE", "搶答資料目前無法儲存，請稍後重試。"); }
+  }
+
+  private async persistSubmissionBatch(
+    identity: SafeIdentity,
+    roundId: string,
+    request: SubmitBuzzerAnswersRequest,
+    reservation: ReservedActivityOperation,
+    receivedAtWall: number,
+    receiveClock: ReturnType<ActivityClock["snapshot"]>,
+    deadlineAt: number | undefined,
+    ensureActive: () => boolean,
+  ): Promise<BuzzerSubmissionReceipt> {
+    requireStudent(identity);
+    requireActive(ensureActive);
+    return this.coordinator.run(async () => {
+      const aggregate = await this.readAggregate();
+      const activity = requireCurrentActivity(aggregate, request.activityId);
+      const round = activity.rounds.find((candidate) => candidate.id === roundId);
+      if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
+      const orderedAnswers = orderAnswers(round.questionNumbers, request.answers);
+      const fingerprint = createHash("sha256").update(JSON.stringify({
+        roundId,
+        answers: orderedAnswers,
+      })).digest("base64url");
+      const groupCode = identity.groupId!;
+      const existing = activity.rounds.flatMap((candidate) => candidate.operations)
+        .find((operation) => operation.groupCode === groupCode && operation.operationId === request.operationId);
+      if (existing) {
+        if (existing.roundId !== roundId || existing.requestFingerprint !== fingerprint) {
+          throw failure(409, "IDEMPOTENCY_CONFLICT", "此送出編號已用於不同答案，請重新送出。");
+        }
+        return { results: structuredClone(existing.result) };
+      }
+      validateRoundAdmission(activity, round, reservation, receiveClock, deadlineAt);
+      const latestByQuestion = new Map<string, GroupSubmission>();
+      for (const submission of round.submissions) {
+        if (submission.groupCode === groupCode) latestByQuestion.set(submission.questionNumber, submission);
+      }
+      const outcomes = orderedAnswers.map(({ questionNumber }) => {
+        const previous = latestByQuestion.get(questionNumber);
+        if (previous?.status === "returned") return rejectedResult(questionNumber, "ANSWER_RETURNED", "老師已退回此題，無法再次送出。");
+        if (previous?.status === "submitted") return rejectedResult(questionNumber, "ANSWER_ALREADY_SUBMITTED", "此題已送出，請先收回答案再編輯。");
+        return { questionNumber, status: "accepted" as const };
+      });
+      const eligible = new Set(outcomes.filter((item) => item.status === "accepted").map((item) => item.questionNumber));
+      if (eligible.size === 0) {
+        const first = outcomes.find((item) => item.status === "rejected")!;
+        throw new BuzzerActivityServiceError(409, first.code!, first.error!, outcomes);
+      }
+
+      let workingActivity = activity;
+      const submissions: GroupSubmission[] = [];
+      for (const answer of orderedAnswers) {
+        if (!eligible.has(answer.questionNumber)) continue;
+        const submission: GroupSubmission = {
+          id: randomUUID(),
+          operationId: request.operationId,
+          roundId,
+          questionNumber: answer.questionNumber,
+          groupCode,
+          answerText: answer.answer,
+          receivedAt: new Date(receivedAtWall).toISOString(),
+          receiveSequence: reservation.receiveSequence,
+          remainingTimeAtReceiveMs: receiveClock?.remainingTimeMs ?? round.remainingAtCheckpointMs,
+          successfulCountSnapshot: countSuccessfulAnswers(workingActivity, groupCode),
+          status: "submitted",
+          recalledAt: null,
+          returnedAt: null,
+        };
+        submissions.push(submission);
+        const workingRound = { ...round, submissions: [...round.submissions, ...submissions] };
+        workingActivity = { ...workingActivity, rounds: workingActivity.rounds.map((item) => item.id === roundId ? workingRound : item) };
+      }
+      const operation = {
+        operationId: request.operationId,
+        groupCode,
+        roundId,
+        receivedAt: new Date(receivedAtWall).toISOString(),
+        receiveSequence: reservation.receiveSequence,
+        remainingTimeAtReceiveMs: receiveClock?.remainingTimeMs ?? round.remainingAtCheckpointMs,
+        requestFingerprint: fingerprint,
+        questionNumbers: submissions.map((item) => item.questionNumber),
+        result: outcomes,
+      };
+      const changedRound: BuzzerRound = {
+        ...round,
+        submissions: [...round.submissions, ...submissions],
+        operations: [...round.operations, operation],
+      };
+      const next: BuzzerActivityRecord = {
+        ...activity,
+        revision: createRevision(),
+        rounds: activity.rounds.map((item) => item.id === roundId ? changedRound : item),
+      };
+      requireActive(ensureActive);
+      await this.saveActivity(aggregate, next);
+      this.notify(next);
+      return { results: outcomes };
+    });
+  }
+
+  private notify(activity: BuzzerActivityRecord): void {
+    this.eventHub.publish({ activityId: activity.id, revision: activity.revision });
+  }
+
+  private toTeacherView(activity: BuzzerActivityRecord): NonNullable<TeacherBuzzerActivityView["activity"]> {
+    const currentRound = findCurrentRound(activity);
+    const selectedQuestionNumbers = new Set(activity.phase === "preparing" ? [] : currentRound?.questionNumbers ?? []);
+    return {
+      id: activity.id,
+      revision: activity.revision,
+      phaseRevision: activity.phaseRevision,
+      guidedNotesName: activity.guidedNotesName,
+      phase: activity.phase,
+      questions: activity.questionSnapshot.map((question) => ({
+        ...question,
+        used: activity.usedQuestionNumbers.includes(question.questionNumber),
+        selected: selectedQuestionNumbers.has(question.questionNumber),
+      })),
+      usedQuestionNumbers: [...activity.usedQuestionNumbers],
+      currentRoundId: activity.currentRoundId,
+      rounds: activity.rounds.map((round) => this.toTeacherRound(round, activity)),
+      summary: summarizeActivity(activity, this.groups.length),
+    };
+  }
+
+  private toTeacherRound(round: BuzzerRound, activity: BuzzerActivityRecord) {
+    const eligible = round.submissions.filter((submission) => submission.status !== "recalled");
+    const orderedByQuestion = new Map<string, GroupSubmission[]>();
+    for (const submission of eligible) {
+      const items = orderedByQuestion.get(submission.questionNumber) ?? [];
+      items.push(submission);
+      orderedByQuestion.set(submission.questionNumber, items);
+    }
+    const rankById = new Map<string, number>();
+    for (const items of orderedByQuestion.values()) {
+      rankSubmissions(items).forEach((submission, index) => rankById.set(submission.id, index + 1));
+    }
+    const submissions: TeacherSubmissionDto[] = eligible.map((submission) => ({
+      id: submission.id,
+      groupCode: submission.groupCode,
+      questionNumber: submission.questionNumber,
+      answer: submission.answerText,
+      receivedAt: submission.receivedAt,
+      remainingTimeAtReceiveMs: submission.remainingTimeAtReceiveMs,
+      successfulCountSnapshot: submission.successfulCountSnapshot,
+      rank: rankById.get(submission.id) ?? null,
+      status: submission.status,
+    }));
+    const submittedGroupCounts: Record<string, number> = {};
+    const winners: BuzzerWinnerDto[] = [];
+    for (const questionNumber of round.questionNumbers) {
+      const records = rankSubmissions(orderedByQuestion.get(questionNumber) ?? []);
+      submittedGroupCounts[questionNumber] = new Set(records.map((submission) => submission.groupCode)).size;
+      const winner = records.find((submission) => submission.status === "submitted");
+      if (winner?.answerText) winners.push({ questionNumber, answer: winner.answerText, groupCode: winner.groupCode });
+    }
+    return {
+      id: round.id,
+      questionNumbers: [...round.questionNumbers],
+      durationMinutes: round.durationMinutes,
+      status: round.status,
+      ...(round.id === activity.currentRoundId ? { clock: this.clockFor(round) } : {}),
+      submittedGroupCounts,
+      submissions,
+      winners,
+    };
+  }
+
+  private toStudentView(activity: BuzzerActivityRecord, groupCode: string): StudentBuzzerActivityView["activity"] {
+    if (activity.phase === "preparing") return {
+      id: activity.id,
+      revision: activity.revision,
+      phase: "preparing",
+      waitMessage: "請稍候，老師正在準備搶答題目。",
+    };
+    if (activity.phase === "rushing" || activity.phase === "paused") {
+      const round = findCurrentRound(activity);
+      if (!round) return { id: activity.id, revision: activity.revision, phase: "preparing", waitMessage: "請稍候，老師正在準備搶答題目。" };
+      const clock = this.clockFor(round);
+      return {
+        id: activity.id,
+        revision: activity.revision,
+        phase: activity.phase,
+        roundId: round.id,
+        clock,
+        questions: round.questionNumbers.map((questionNumber) => {
+          const question = activity.questionSnapshot.find((item) => item.questionNumber === questionNumber)!;
+          const records = round.submissions.filter((submission) => submission.questionNumber === questionNumber && submission.groupCode === groupCode);
+          const own = records[records.length - 1];
+          const isReturned = own?.status === "returned";
+          const isSubmitted = own?.status === "submitted";
+          return {
+            ...question,
+            ownAnswer: own ? { questionNumber, answer: own.status === "recalled" ? null : own.answerText, status: own.status } : null,
+            canEdit: !isReturned && !isSubmitted,
+            canSubmit: activity.phase === "rushing" && !isReturned && !isSubmitted && !clock.storageBlocked && clock.remainingTimeMs > 0,
+            canRecall: activity.phase === "rushing" && isSubmitted && !clock.storageBlocked,
+            returned: isReturned,
+          };
+        }),
+      };
+    }
+
+    const selected = new Set(activity.usedQuestionNumbers);
+    return {
+      id: activity.id,
+      revision: activity.revision,
+      phase: activity.phase,
+      questions: activity.questionSnapshot.filter((question) => selected.has(question.questionNumber)).map((question) => {
+        const winner = currentWinner(activity.rounds.flatMap((round) => round.submissions)
+          .filter((submission) => submission.questionNumber === question.questionNumber));
+        return {
+          questionNumber: question.questionNumber,
+          text: question.text,
+          displayOrder: question.displayOrder,
+          winner: winner?.answerText ? { questionNumber: question.questionNumber, answer: winner.answerText, groupCode: winner.groupCode } : null,
+        };
+      }),
+    };
+  }
+
+  private clockFor(round: BuzzerRound): BuzzerClockDto {
+    const runtime = this.clock.snapshot(round.id);
+    return runtime ?? {
+      remainingTimeMs: round.remainingAtCheckpointMs,
+      projectionFloorMs: round.remainingAtCheckpointMs,
+      projectedAt: this.now(),
+      storageBlocked: false,
+    };
+  }
+
+  private async tickClock(): Promise<void> {
+    if (this.clockTickPending) return;
+    this.clockTickPending = true;
+    try {
+      const activity = await this.getCurrentActivity();
+      if (!activity || activity.phase !== "rushing") return;
+      const round = findCurrentRound(activity);
+      if (!round || round.status !== "running") return;
+      const snapshot = this.clock.snapshot(round.id);
+      if (!snapshot) return;
+      if (this.clock.checkpointDue(round.id)) {
+        await this.checkpoint(activity.id, round.id, activity.revision);
+        return;
+      }
+      if (snapshot.remainingTimeMs === 0 && !snapshot.storageBlocked) {
+        await this.expireRound(activity.id, round.id, activity.phaseRevision);
+      }
+    } finally {
+      this.clockTickPending = false;
+    }
+  }
+
+  private async checkpoint(activityId: string, roundId: string, lastKnownRevision: string): Promise<void> {
+    try {
+      await this.coordinator.run(async () => {
+        const aggregate = await this.readAggregate();
+        const activity = currentActivityFrom(aggregate);
+        if (!activity || activity.id !== activityId || activity.phase !== "rushing") return;
+        const round = activity.rounds.find((candidate) => candidate.id === roundId && candidate.status === "running");
+        if (!round || !this.clock.checkpointDue(roundId)) return;
+        const remainingTimeMs = this.clock.sampleForCheckpoint(roundId);
+        if (remainingTimeMs === undefined) return;
+        const nextRound = { ...round, remainingAtCheckpointMs: remainingTimeMs, checkpointedAt: new Date(this.now()).toISOString() };
+        const next = { ...activity, revision: createRevision(), rounds: activity.rounds.map((item) => item.id === roundId ? nextRound : item) };
+        await this.saveActivity(aggregate, next);
+        this.clock.checkpointCommitted(roundId, remainingTimeMs);
+        this.notify(next);
+      });
+    } catch {
+      this.clock.checkpointFailed(roundId);
+      this.eventHub.publish({ activityId, revision: lastKnownRevision });
+    }
+  }
+
+  private async expireRound(activityId: string, roundId: string, phaseRevision: string): Promise<void> {
+    const reservation = this.operations.reserve(this.clock.deadlineAt(roundId) ?? this.clock.monotonicNow());
+    await this.operations.enqueue("expiry", "", reservation, () => this.coordinator.run(async () => {
+      const aggregate = await this.readAggregate();
+      const activity = currentActivityFrom(aggregate);
+      if (!activity || activity.id !== activityId || activity.phase !== "rushing" || activity.phaseRevision !== phaseRevision) return;
+      const round = activity.rounds.find((candidate) => candidate.id === roundId && candidate.status === "running");
+      if (!round || this.clock.snapshot(roundId)?.remainingTimeMs !== 0) return;
+      const nowIso = new Date(this.now()).toISOString();
+      const nextRound = { ...round, status: "ended" as const, remainingAtCheckpointMs: 0, checkpointedAt: nowIso, endedAt: nowIso };
+      const next: BuzzerActivityRecord = {
+        ...activity,
+        phase: "round-ended",
+        revision: createRevision(),
+        phaseRevision: createRevision(),
+        rounds: activity.rounds.map((item) => item.id === roundId ? nextRound : item),
+      };
+      try {
+        await this.saveActivity(aggregate, next);
+        this.clock.stop(roundId);
+        this.notify(next);
+      } catch {
+        this.clock.checkpointFailed(roundId);
+      }
+    }));
+  }
+}
+
+function requireTeacher(identity: SafeIdentity): void {
+  if (identity.role !== "teacher" || identity.groupId !== null) {
+    throw failure(403, "ROLE_FORBIDDEN", "僅限老師管理搶答活動。");
+  }
+}
+
+function requireStudent(identity: SafeIdentity): void {
+  if (identity.role !== "student" || identity.groupId === null) {
+    throw failure(403, "ROLE_FORBIDDEN", "僅限學生組別提交或收回答案。");
+  }
+}
+
+function requireActive(ensureActive: () => boolean): void {
+  if (!ensureActive()) throw failure(401, "AUTH_REQUIRED", "登入狀態已失效，請重新登入。");
+}
+
+function requireCurrentActivity(aggregate: ClassroomAggregate, expectedId: unknown): BuzzerActivityRecord {
+  if (!aggregate.currentActivityId) throw failure(404, "ACTIVITY_NOT_FOUND", "目前沒有進行中的搶答活動。");
+  if (typeof expectedId !== "string" || expectedId !== aggregate.currentActivityId) {
+    throw failure(409, "STALE_ACTIVITY", "活動已更新，請重新載入目前狀態。");
+  }
+  const activity = currentActivityFrom(aggregate);
+  if (!activity) throw failure(404, "ACTIVITY_NOT_FOUND", "找不到目前搶答活動。");
+  return activity;
+}
+
+function requirePhaseRevision(activity: BuzzerActivityRecord, expected: unknown): void {
+  if (typeof expected !== "string" || expected !== activity.phaseRevision) {
+    throw failure(409, "STALE_REVISION", "活動階段已更新，請重新載入後再操作。");
+  }
+}
+
+function currentActivityFrom(aggregate: ClassroomAggregate): BuzzerActivityRecord | null {
+  if (!aggregate.currentActivityId) return null;
+  const activity = aggregate.activities.find((item) => isActivity(item) && item.id === aggregate.currentActivityId);
+  return activity && isActivity(activity) ? activity : null;
+}
+
+function mapModelError(cause: unknown): BuzzerActivityServiceError {
+  if (cause instanceof BuzzerActivityModelError) {
+    return cause.code === "INVALID_DURATION"
+      ? failure(400, cause.code, "搶答時間需為 1 到 180 分鐘的整數。")
+      : failure(400, cause.code, "題目選擇無效，請重新選擇尚未使用的題目。" );
+  }
+  return failure(400, "INVALID_ACTIVITY_REQUEST", "搶答操作資料無效，請重新確認。");
+}
+
+function failure(status: number, code: BuzzerActivityErrorCode, message: string): BuzzerActivityServiceError {
+  return new BuzzerActivityServiceError(status, code, message);
+}
+
+function validateSubmissionRequest(value: unknown): SubmitBuzzerAnswersRequest {
+  if (!isRecord(value) || typeof value.activityId !== "string" || !value.activityId ||
+    typeof value.operationId !== "string" || value.operationId.length < 1 || value.operationId.length > 128 ||
+    /[\u0000-\u001f\u007f]/u.test(value.operationId) || !Array.isArray(value.answers) || value.answers.length === 0) {
+    throw failure(400, "INVALID_ACTIVITY_REQUEST", "送出資料格式無效，請重新確認。");
+  }
+  const answers: SubmitBuzzerAnswersRequest["answers"] = [];
+  const seen = new Set<string>();
+  for (const entry of value.answers) {
+    if (!isRecord(entry) || typeof entry.questionNumber !== "string" ||
+      !/^[1-9][0-9]*$/u.test(entry.questionNumber) || typeof entry.answer !== "string" ||
+      seen.has(entry.questionNumber)) {
+      throw failure(400, "INVALID_ACTIVITY_REQUEST", "送出資料格式無效，請重新確認。");
+    }
+    const answer = entry.answer.trim();
+    const length = Array.from(answer).length;
+    if (length < 1 || length > 2_000) throw failure(400, "INVALID_ANSWER", "每題答案需為 1 到 2,000 個字元。");
+    seen.add(entry.questionNumber);
+    answers.push({ questionNumber: entry.questionNumber, answer });
+  }
+  return { activityId: value.activityId, operationId: value.operationId, answers };
+}
+
+function validateRecallRequest(value: unknown): RecallBuzzerAnswerRequest {
+  if (!isRecord(value) || typeof value.activityId !== "string" || !value.activityId) {
+    throw failure(400, "INVALID_ACTIVITY_REQUEST", "收回資料格式無效，請重新確認。");
+  }
+  return { activityId: value.activityId };
+}
+
+function validateReturnRequest(value: unknown): ReturnBuzzerAnswerRequest {
+  if (!isRecord(value) || typeof value.activityId !== "string" || !value.activityId ||
+    typeof value.expectedRevision !== "string" || !value.expectedRevision ||
+    typeof value.roundId !== "string" || !value.roundId ||
+    typeof value.questionNumber !== "string" || !/^[1-9][0-9]*$/u.test(value.questionNumber) ||
+    typeof value.groupCode !== "string" || !value.groupCode) {
+    throw failure(400, "INVALID_ACTIVITY_REQUEST", "退回答案資料格式無效，請重新確認。");
+  }
+  return {
+    activityId: value.activityId,
+    expectedRevision: value.expectedRevision,
+    roundId: value.roundId,
+    questionNumber: value.questionNumber,
+    groupCode: value.groupCode,
+  };
+}
+
+function validateRoundAdmission(
+  activity: BuzzerActivityRecord,
+  round: BuzzerRound,
+  reservation: ReservedActivityOperation,
+  receiveClock: ReturnType<ActivityClock["snapshot"]>,
+  deadlineAt: number | undefined,
+): void {
+  if (activity.phase !== "rushing" || round.status !== "running") {
+    throw failure(409, "SUBMISSION_CLOSED", "本輪目前不接受答案操作。");
+  }
+  if (!receiveClock || deadlineAt === undefined || receiveClock.storageBlocked) {
+    throw failure(503, "STORAGE_UNAVAILABLE", "暫時無法儲存搶答進度，倒數已停住。儲存恢復後會繼續。");
+  }
+  if (reservation.receivedAtMonotonic > deadlineAt) {
+    throw failure(409, "SUBMISSION_CLOSED", "搶答時間已結束，無法送出或收回答案。");
+  }
+}
+
+function orderAnswers(
+  roundQuestionNumbers: readonly string[],
+  answers: SubmitBuzzerAnswersRequest["answers"],
+): SubmitBuzzerAnswersRequest["answers"] {
+  const order = new Map(roundQuestionNumbers.map((number, index) => [number, index]));
+  if (answers.some((answer) => !order.has(answer.questionNumber))) {
+    throw failure(400, "INVALID_QUESTION_SELECTION", "答案包含未選入本輪的題目。");
+  }
+  return [...answers].sort((left, right) => order.get(left.questionNumber)! - order.get(right.questionNumber)!);
+}
+
+function rejectedResult(
+  questionNumber: string,
+  code: "ANSWER_ALREADY_SUBMITTED" | "ANSWER_RETURNED",
+  error: string,
+): BuzzerSubmissionReceiptItem {
+  return { questionNumber, status: "rejected", code, error };
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isActivity(value: unknown): value is BuzzerActivityRecord {
+  return typeof value === "object" && value !== null && "id" in value && "phase" in value &&
+    typeof value.id === "string" && typeof value.phase === "string";
+}

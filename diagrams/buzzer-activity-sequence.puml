@@ -1,5 +1,5 @@
 @startuml
-title 003 搶答活動 - 概念時序圖
+title 搶答活動（003／004）- 答案檢視與背景同步時序圖
 actor Teacher
 actor "Student Group" as Student
 participant "Teacher Interface" as TUI
@@ -50,7 +50,9 @@ alt Admitted request with at least one eligible answer
   Coordinator -> Store : Atomic save of eligible answers and complete per-item receipt
   Store --> Coordinator : Commit succeeds
   Coordinator -> Events : Publish activity revision only
-  Activity --> SUI : Per-question receipt. Refresh current view for locks and status
+  Activity --> SUI : Per-question receipt; show accepted own answer read-only
+  SUI -> Activity : Fetch current group-scoped view
+  Activity --> SUI : Own submitted/returned answer text and status
   Events --> TUI : Submission notification
   TUI -> Activity : Fetch teacher snapshot
   Activity --> TUI : Group counts, answers, receive times and ranks
@@ -59,6 +61,17 @@ else All entries conflict
 else Invalid request or closed admission
   Activity --> SUI : Actionable error. No durable change
 end
+
+== Apply background updates while a student types ==
+Student -> SUI : Type in a focused answer field
+Events --> SUI : Activity revision or countdown update
+SUI -> Activity : Fetch the current permitted view
+Activity --> SUI : Activity state plus this group's answer state only
+note over SUI
+Apply status changes in place. Do not reload or navigate the page.
+Keep the active field, text, caret/selection and scroll position stable.
+Do not let an older view overwrite a newer submit or recall result.
+end note
 
 == Order teacher controls with submissions ==
 Teacher -> TUI : Pause or end round
@@ -87,7 +100,7 @@ Coordinator -> Store : Save result and rates atomically
 Coordinator -> Events : Publish updated revision only
 Events --> SUI : Result change notification
 SUI -> Activity : Fetch student-safe winners
-Activity --> SUI : Successful answers and groups only
+Activity --> SUI : Own submitted answers plus successful answers and groups only
 
 opt Teacher returns from round results to preparation
   Teacher -> TUI : Prepare another round
@@ -105,7 +118,7 @@ Coordinator -> Store : Save finalized activity atomically
 Coordinator -> Events : Publish final result revision only
 Events --> SUI : Activity-end notification
 SUI -> Activity : Fetch student-safe summary
-Activity --> SUI : Read-only winners; no submission controls
+Activity --> SUI : Own submitted answers and public winners; no submission controls
 
 == Restore after service restart ==
 Coordinator -> Store : Attempt a remaining-time checkpoint every four seconds

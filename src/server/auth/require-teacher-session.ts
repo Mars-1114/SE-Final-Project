@@ -16,6 +16,10 @@ export interface SelectedPageSession {
 }
 
 export interface ActiveTeacherSession extends SelectedPageSession {
+  identity: SafeIdentity & { role: "teacher"; groupId: null };
+}
+
+export interface ActivePageSession extends SelectedPageSession {
   identity: SafeIdentity;
 }
 
@@ -48,27 +52,53 @@ export function requireActiveTeacherSession(
   response: Response,
   sessions: SessionRegistry,
 ): ActiveTeacherSession | undefined {
-  const selected = selectRequestSession(request, response);
+  const session = requireActivePageSession(request, response, sessions);
+  if (!session) return undefined;
+  return requireTeacherRole(session, response);
+}
+
+/** Resolve the exact page-bound active identity for a teacher or student route. */
+export function requireActivePageSession(
+  request: Request,
+  response: Response,
+  sessions: SessionRegistry,
+  pageId: string | undefined = request.get("X-Page-Id"),
+): ActivePageSession | undefined {
+  const selected = selectRequestSession(request, response, pageId);
   if (!selected) return undefined;
-  return revalidateActiveTeacherSession(selected, response, sessions);
+  return revalidateActivePageSession(selected, response, sessions);
 }
 
 /** Recheck the exact session/page binding immediately before a protected mutation. */
-export function revalidateActiveTeacherSession(
+export function revalidateActivePageSession(
   selected: SelectedPageSession,
   response: Response,
   sessions: SessionRegistry,
-): ActiveTeacherSession | undefined {
+): ActivePageSession | undefined {
   const lookup = sessions.validate(selected.sessionId, selected.pageId);
   if (lookup.status !== "active") {
     sendSessionLookupError(response, lookup);
     return undefined;
   }
-  if (lookup.session.identity.role !== "teacher") {
+  return { ...selected, identity: lookup.session.identity };
+}
+
+export function revalidateActiveTeacherSession(
+  selected: SelectedPageSession,
+  response: Response,
+  sessions: SessionRegistry,
+): ActiveTeacherSession | undefined {
+  const session = revalidateActivePageSession(selected, response, sessions);
+  if (!session) return undefined;
+  return requireTeacherRole(session, response);
+}
+
+function requireTeacherRole(session: ActivePageSession, response: Response): ActiveTeacherSession | undefined {
+  if (session.identity.role !== "teacher" || session.identity.groupId !== null) {
     sendError(response, 403, "僅限老師管理 Guided Notes。", "TEACHER_REQUIRED");
     return undefined;
   }
-  return { ...selected, identity: lookup.session.identity };
+  return { ...session, identity: { ...session.identity, role: "teacher", groupId: null } };
 }
 
 export function sendSessionLookupError(

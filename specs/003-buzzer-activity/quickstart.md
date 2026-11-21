@@ -64,3 +64,13 @@ Record the exact command, result, and any failure in the implementation report. 
 | Role/session restrictions, retention and drafts | TC-06–TC-07; TC-E05, TC-E11–TC-E14 |
 | Target viewport and operable overflow | TC-08; TC-E10 |
 
+## Implementation verification log — 2026-11-20
+
+- `npm run typecheck` — PASS. Both client and server TypeScript projects completed without errors.
+- `npm run test:run` — PASS on final run: 34 test files and 224 tests passed. The suite includes unit, UI, encrypted-store, route, restart, storage-floor, authorization, and SSE tests.
+- `npm run build` — PASS. Vite produced the production client bundle after the server TypeScript build check.
+- Two full-suite runs with unbounded worker fan-out intermittently starved local HTTP integration tests (a submission 503 and a Guided Notes response without its expected payload). The submission fixture now uses a controllable clock, and Vitest is capped at four concurrent workers in `vitest.config.ts`. The final full suite passed after these changes.
+- Automated viewport structure checks in `tests/unit/client/buzzer-activity-viewport.test.tsx` pass for focusable internal scroll regions and long content across teacher/student phase views. The requested visual checks at 390×844, 768×1024, 1280×720 and 1280×600 CSS pixels were not run: the available computer-use surface could not bind the existing Opera app window and returned the Codex window instead.
+- Browser-based SC-001/SC-006 action-to-render measurements and the G3 steady 600 ms multi-page case remain unmeasured. The automated refresh controller tests verify supersession, 800 ms retirement, 250 ms retry, repeated-hint coalescing and reconnect/session teardown, but they do not establish the one-second rendered-page target. Run scenario 11 in a controllable browser harness before treating those latency acceptance criteria as passed.
+- Diagram review: the three PlantUML sources and existing PNG renders match the implemented module boundaries for the encrypted classroom aggregate, shared mutation coordinator, activity clock/event hub, page-scoped drafts, answer ordering, result returns and restart recovery. No diagram render update was needed.
+

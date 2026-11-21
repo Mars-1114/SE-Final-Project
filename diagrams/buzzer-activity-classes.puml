@@ -1,5 +1,5 @@
 @startuml
-title 003 搶答活動 - 概念類別圖
+title 搶答活動（003／004）- 概念類別圖
 hide methods
 
 class ClassroomDataState {
@@ -57,6 +57,12 @@ class GroupSubmission {
   successfulCountSnapshot
   status
 }
+class StudentOwnAnswerView <<role-scoped view>> {
+  questionNumber
+  answerText
+  status
+  editable
+}
 class SuccessfulAnswer {
   groupCode
   answerText
@@ -86,6 +92,9 @@ BatchOperation "1" *-- "1..*" GroupSubmission
 StudentGroup "1" -- "0..*" BatchOperation : submits
 ActivityQuestionSnapshot "1" -- "0..*" GroupSubmission : receives
 GroupSubmission "0..1" --> "0..1" SuccessfulAnswer : may become winner
+GroupSubmission "0..1" ..> "0..1" StudentOwnAnswerView : shown only to submitting group
+StudentGroup "1" .. "0..*" StudentOwnAnswerView : receives own answers only
+StudentOwnAnswerView ..> StudentDraft : restores text to draft on recall
 BuzzerActivity "1" *-- "1" ActivitySummary : presents
 ActivitySummary "1" ..> "0..*" SuccessfulAnswer : summarizes
 StudentGroup "1" .. StudentDraft : owns in one page
@@ -128,5 +137,12 @@ end note
 note bottom of StudentDraft
 Restore only after same page, identity and active round validate.
 Never copy to another page/device or upload as submitted data.
+Background refresh preserves draft, focused field, caret/selection and scroll.
+end note
+
+note bottom of StudentOwnAnswerView
+Accepted submission text stays visible while submitted or returned (read-only).
+Recall returns text to the editable draft; returned answers cannot be resubmitted.
+Never exposes another group's submitted-answer view.
 end note
 @enduml

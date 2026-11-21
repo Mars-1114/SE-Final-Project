@@ -13,9 +13,11 @@ try {
     console.info(`Authentication API listening on http://${HOST}:${PORT}`);
   });
   const sessions = app.locals.sessionRegistry as SessionRegistry;
+  const activityService = app.locals.buzzerActivityService as { dispose(): void };
 
   const shutdown = () => {
     sessions.dispose();
+    activityService.dispose();
     server.close(() => process.exit(0));
   };
   process.once("SIGINT", shutdown);

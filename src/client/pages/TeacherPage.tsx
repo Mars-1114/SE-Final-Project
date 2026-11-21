@@ -5,16 +5,22 @@ import { GuidedNotesApiError, guidedNotesApi } from "../api/guided-notes-api.js"
 import GuidedNotesCurrentPanel from "../components/GuidedNotesCurrentPanel.js";
 import ImportGuidedNotesForm from "../components/ImportGuidedNotesForm.js";
 import ImportGuidedNotesPreview from "../components/ImportGuidedNotesPreview.js";
+import TeacherBuzzerActivity from "../components/TeacherBuzzerActivity.js";
+import type { BuzzerActivityView } from "../api/buzzer-activity-api.js";
 
 interface TeacherPageProps {
   identity: SafeIdentity;
   pageId: string;
+  activityView?: BuzzerActivityView | null;
+  activityRecovering?: boolean;
+  activityMessage?: string | null;
+  onActivityRefresh?: () => void;
 }
 
 const SEQUENCE_PREFIX = "guided-notes-open-sequence:";
 let fallbackSequence = 0;
 
-export default function TeacherPage({ identity, pageId }: TeacherPageProps) {
+export default function TeacherPage({ identity, pageId, activityView = null, activityRecovering = false, activityMessage = null, onActivityRefresh = () => undefined }: TeacherPageProps) {
   const [state, setState] = useState<GuidedNotesCurrentStateDto | null>(null);
   const [flowId, setFlowId] = useState<string | null>(null);
   const [preview, setPreview] = useState<GuidedNotesImportPreviewDto | null>(null);
@@ -149,6 +155,7 @@ export default function TeacherPage({ identity, pageId }: TeacherPageProps) {
     try {
       const saved = await guidedNotesApi.confirmImport(pageId, preview.previewId, nameDraft);
       setState(saved);
+      onActivityRefresh();
       setPreview(null);
       setNameDraft("");
       setFormatErrors([]);
@@ -161,7 +168,7 @@ export default function TeacherPage({ identity, pageId }: TeacherPageProps) {
         setNameDraft("");
       }
     } finally { setBusy(false); }
-  }, [nameDraft, pageId, preview, reloadCurrent, state]);
+  }, [nameDraft, onActivityRefresh, pageId, preview, reloadCurrent, state]);
 
   const mutate = useCallback(async (operation: () => Promise<GuidedNotesCurrentStateDto>) => {
     setBusy(true);
@@ -191,7 +198,7 @@ export default function TeacherPage({ identity, pageId }: TeacherPageProps) {
         </div>
         <span className="rounded-full bg-[#edf4ed] px-3 py-2 text-xs font-bold text-[#44624e]">老師 {identity.name}</span>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-1 gap-4 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.15fr)]">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.15fr)] lg:grid-rows-1">
         <section aria-labelledby="import-guided-notes-title" className="min-h-0 overflow-y-auto overscroll-contain rounded-2xl bg-[#fbfcfa] p-4 sm:p-5" tabIndex={0}>
           <h2 id="import-guided-notes-title" className="mb-4 text-lg font-bold text-[#315c4b]">{state?.currentNote ? "匯入或重新匯入" : "匯入學習單"}</h2>
           {loadError ? <p role="alert" className="mb-4 rounded-xl bg-[#fff2ec] px-4 py-3 text-sm text-[#8c452b]">{loadError}</p> : null}
@@ -206,18 +213,29 @@ export default function TeacherPage({ identity, pageId }: TeacherPageProps) {
           )}
           {success ? <p role="status" className="mt-4 rounded-xl bg-[#edf4ed] px-4 py-3 text-sm font-semibold text-[#315c4b]">{success}</p> : null}
         </section>
-        <div className="flex min-h-0 flex-col">
-          {state ? (
-            <GuidedNotesCurrentPanel
-              key={state.revision}
-              state={state}
-              busy={busy}
-              message={managementMessage}
-              onRename={(id, revision, name) => { void rename(id, revision, name); }}
-              onDeleteQuestions={(id, revision, numbers) => { void deleteQuestions(id, revision, numbers); }}
-              onDeleteCurrent={(id, revision) => { void deleteCurrent(id, revision); }}
+        <div className="flex min-h-0 flex-col gap-4">
+          <div className="min-h-0 flex-1">
+            {state ? (
+              <GuidedNotesCurrentPanel
+                key={state.revision}
+                state={state}
+                busy={busy}
+                message={managementMessage}
+                onRename={(id, revision, name) => { void rename(id, revision, name); }}
+                onDeleteQuestions={(id, revision, numbers) => { void deleteQuestions(id, revision, numbers); }}
+                onDeleteCurrent={(id, revision) => { void deleteCurrent(id, revision); }}
+              />
+            ) : <p role="status" className="rounded-2xl bg-[#f7f8f5] p-5 text-sm text-[#65736b]">{loading ? "正在載入目前教材…" : "目前教材尚未載入。"}</p>}
+          </div>
+          <div className="min-h-0 flex-1">
+            <TeacherBuzzerActivity
+              activity={activityView?.role === "teacher" ? activityView.activity : null}
+              pageId={pageId}
+              recovering={activityRecovering}
+              refreshMessage={activityMessage}
+              onRefresh={onActivityRefresh}
             />
-          ) : <p role="status" className="rounded-2xl bg-[#f7f8f5] p-5 text-sm text-[#65736b]">{loading ? "正在載入目前教材…" : "目前教材尚未載入。"}</p>}
+          </div>
         </div>
       </div>
     </section>

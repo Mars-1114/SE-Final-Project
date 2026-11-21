@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createCipheriv, randomBytes } from "node:crypto";
 import { mkdtemp, open as openFile, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,70 @@ afterEach(async () => {
 });
 
 describe("EncryptedGuidedNotesStore", () => {
+  it("reads a version-1 notes payload without rewriting it and upgrades atomically on the next successful aggregate write", async () => {
+    const note = makeRecord();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify({ revision: "legacy-revision", currentNote: note }), "utf8"),
+      cipher.final(),
+    ]);
+    const legacyEnvelope = {
+      formatVersion: 1,
+      iv: iv.toString("base64"),
+      authTag: cipher.getAuthTag().toString("base64"),
+      ciphertext: ciphertext.toString("base64"),
+    };
+    await writeFile(filePath, JSON.stringify(legacyEnvelope));
+    const legacyBytes = await readFile(filePath);
+    const store = makeStore();
+
+    const aggregate = await store.readAggregate();
+    expect(aggregate).toMatchObject({
+      formatVersion: 2,
+      guidedNotesState: { revision: "legacy-revision", currentNote: note },
+      currentActivityId: null,
+      activities: [],
+    });
+    expect(await readFile(filePath)).toEqual(legacyBytes);
+
+    await store.saveAggregate({ ...aggregate, classroomRevision: "next-classroom-revision" });
+    expect(JSON.parse(await readFile(filePath, "utf8"))).toMatchObject({ formatVersion: 2 });
+    expect(await makeStore().readAggregate()).toMatchObject({
+      formatVersion: 2,
+      classroomRevision: "next-classroom-revision",
+      guidedNotesState: { revision: "legacy-revision", currentNote: note },
+    });
+  });
+
+  it("keeps the legacy payload untouched when its first version-2 write fails", async () => {
+    const note = makeRecord();
+    const iv = randomBytes(12);
+    const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+    const ciphertext = Buffer.concat([
+      cipher.update(JSON.stringify({ revision: "legacy-revision", currentNote: note }), "utf8"),
+      cipher.final(),
+    ]);
+    const legacyEnvelope = {
+      formatVersion: 1,
+      iv: iv.toString("base64"),
+      authTag: cipher.getAuthTag().toString("base64"),
+      ciphertext: ciphertext.toString("base64"),
+    };
+    await writeFile(filePath, JSON.stringify(legacyEnvelope));
+    const before = await readFile(filePath);
+    const failingStore = makeStore({
+      fileOperations: { rename: vi.fn(async () => { throw new Error("synthetic rename failure"); }) },
+    });
+
+    const aggregate = await failingStore.readAggregate();
+    await expect(failingStore.saveAggregate({ ...aggregate, classroomRevision: "must-not-commit" }))
+      .rejects.toBeInstanceOf(GuidedNotesStorageError);
+    expect(await readFile(filePath)).toEqual(before);
+    expect(await makeStore().readState()).toMatchObject({ revision: "legacy-revision", currentNote: note });
+    expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+  });
+
   it("returns an empty state for a missing file and persists an encrypted empty state", async () => {
     const store = makeStore();
     await expect(store.read()).resolves.toBeNull();

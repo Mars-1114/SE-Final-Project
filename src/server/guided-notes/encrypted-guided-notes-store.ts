@@ -1,6 +1,7 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { dirname, resolve } from "node:path";
+import { isBuzzerActivityRecord } from "../buzzer-activity/activity-model.js";
 
 export interface GuidedNotesSourceLocation {
   worksheetTitle: string;
@@ -38,9 +39,19 @@ export const INITIAL_GUIDED_NOTES_REVISION = "initial-empty-state";
 export interface CurrentGuidedNotesStore {
   readState(): Promise<CurrentGuidedNotesState>;
   saveState(state: CurrentGuidedNotesState): Promise<void>;
+  readAggregate?(): Promise<ClassroomAggregate>;
+  saveAggregate?(aggregate: ClassroomAggregate): Promise<void>;
   /** Compatibility conveniences for focused storage callers. */
   read(): Promise<CurrentGuidedNotesRecord | null>;
   save(record: CurrentGuidedNotesRecord | null): Promise<void>;
+}
+
+export interface ClassroomAggregate {
+  formatVersion: 2;
+  classroomRevision: string;
+  guidedNotesState: CurrentGuidedNotesState;
+  currentActivityId: string | null;
+  activities: unknown[];
 }
 
 export class GuidedNotesStorageError extends Error {
@@ -51,7 +62,7 @@ export class GuidedNotesStorageError extends Error {
 }
 
 interface EncryptedEnvelope {
-  formatVersion: 1;
+  formatVersion: 1 | 2;
   iv: string;
   authTag: string;
   ciphertext: string;
@@ -83,7 +94,11 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
   }
 
   readState(): Promise<CurrentGuidedNotesState> {
-    return this.withPathLock(() => this.readStateUnlocked());
+    return this.withPathLock(async () => (await this.readAggregateUnlocked()).guidedNotesState);
+  }
+
+  readAggregate(): Promise<ClassroomAggregate> {
+    return this.withPathLock(() => this.readAggregateUnlocked());
   }
 
   async read(): Promise<CurrentGuidedNotesRecord | null> {
@@ -91,23 +106,40 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
   }
 
   saveState(state: CurrentGuidedNotesState): Promise<void> {
-    return this.withPathLock(() => this.saveStateUnlocked(state));
+    return this.withPathLock(async () => {
+      if (!isCurrentGuidedNotesState(state)) throw new GuidedNotesStorageError();
+      const current = await this.readAggregateUnlocked();
+      await this.saveAggregateUnlocked({
+        ...current,
+        classroomRevision: createRevision(),
+        guidedNotesState: structuredClone(state),
+      });
+    });
+  }
+
+  saveAggregate(aggregate: ClassroomAggregate): Promise<void> {
+    return this.withPathLock(() => this.saveAggregateUnlocked(aggregate));
   }
 
   save(record: CurrentGuidedNotesRecord | null): Promise<void> {
     return this.withPathLock(async () => {
-      await this.saveStateUnlocked({ revision: createRevision(), currentNote: record });
+      const current = await this.readAggregateUnlocked();
+      await this.saveAggregateUnlocked({
+        ...current,
+        classroomRevision: createRevision(),
+        guidedNotesState: { revision: createRevision(), currentNote: record },
+      });
     });
   }
 
-  private async readStateUnlocked(): Promise<CurrentGuidedNotesState> {
+  private async readAggregateUnlocked(): Promise<ClassroomAggregate> {
     const key = this.getKey();
     let contents: Buffer;
     try {
       contents = await this.fileOps.readFile(this.filePath);
     } catch (error) {
       if (isErrorCode(error, "ENOENT")) {
-        return { revision: INITIAL_GUIDED_NOTES_REVISION, currentNote: null };
+        return emptyClassroomAggregate();
       }
       throw new GuidedNotesStorageError();
     }
@@ -121,24 +153,35 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
         decipher.final(),
       ]).toString("utf8");
       const parsed: unknown = JSON.parse(plaintext);
-      if (!isCurrentGuidedNotesState(parsed)) throw new GuidedNotesStorageError();
+      if (envelope.formatVersion === 1 && isCurrentGuidedNotesState(parsed)) {
+        return {
+          formatVersion: 2,
+          classroomRevision: `legacy-${parsed.revision}`,
+          guidedNotesState: parsed,
+          currentActivityId: null,
+          activities: [],
+        };
+      }
+      if (envelope.formatVersion !== 2 || !isClassroomAggregate(parsed)) {
+        throw new GuidedNotesStorageError();
+      }
       return parsed;
     } catch {
       throw new GuidedNotesStorageError();
     }
   }
 
-  private async saveStateUnlocked(state: CurrentGuidedNotesState): Promise<void> {
-    if (!isCurrentGuidedNotesState(state)) throw new GuidedNotesStorageError();
+  private async saveAggregateUnlocked(aggregate: ClassroomAggregate): Promise<void> {
+    if (!isClassroomAggregate(aggregate)) throw new GuidedNotesStorageError();
     const key = this.getKey();
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
     const ciphertext = Buffer.concat([
-      cipher.update(Buffer.from(JSON.stringify(state), "utf8")),
+      cipher.update(Buffer.from(JSON.stringify(aggregate), "utf8")),
       cipher.final(),
     ]);
     const envelope: EncryptedEnvelope = {
-      formatVersion: 1,
+      formatVersion: 2,
       iv: iv.toString("base64"),
       authTag: cipher.getAuthTag().toString("base64"),
       ciphertext: ciphertext.toString("base64"),
@@ -198,11 +241,21 @@ function createRevision(): string {
   return randomBytes(18).toString("base64url");
 }
 
+function emptyClassroomAggregate(): ClassroomAggregate {
+  return {
+    formatVersion: 2,
+    classroomRevision: createRevision(),
+    guidedNotesState: { revision: INITIAL_GUIDED_NOTES_REVISION, currentNote: null },
+    currentActivityId: null,
+    activities: [],
+  };
+}
+
 function parseEnvelope(contents: Buffer): EncryptedEnvelope {
   const value: unknown = JSON.parse(contents.toString("utf8"));
   if (
     !isRecord(value) ||
-    value.formatVersion !== 1 ||
+    (value.formatVersion !== 1 && value.formatVersion !== 2) ||
     typeof value.iv !== "string" ||
     typeof value.authTag !== "string" ||
     typeof value.ciphertext !== "string"
@@ -211,6 +264,21 @@ function parseEnvelope(contents: Buffer): EncryptedEnvelope {
     throw new GuidedNotesStorageError();
   }
   return value as unknown as EncryptedEnvelope;
+}
+
+function isClassroomAggregate(value: unknown): value is ClassroomAggregate {
+  if (!isRecord(value) || value.formatVersion !== 2 ||
+    typeof value.classroomRevision !== "string" || value.classroomRevision.length === 0 ||
+    !isCurrentGuidedNotesState(value.guidedNotesState) ||
+    !(value.currentActivityId === null || typeof value.currentActivityId === "string") ||
+    !Array.isArray(value.activities)) return false;
+
+  const activityIds = new Set<string>();
+  for (const activity of value.activities) {
+    if (!isBuzzerActivityRecord(activity) || activityIds.has(activity.id)) return false;
+    activityIds.add(activity.id);
+  }
+  return value.currentActivityId === null || activityIds.has(value.currentActivityId);
 }
 
 function decodeBase64(value: string): Buffer {

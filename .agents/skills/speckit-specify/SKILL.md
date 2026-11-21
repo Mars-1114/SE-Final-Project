@@ -138,7 +138,7 @@ Given that feature description, do this:
     7. Identify Key Entities (if data involved)
     8. Return: SUCCESS (spec ready for planning)
 
-   Apply all MUST requirements from the project constitution. In particular, keep scope to the accepted MVP; define validation and clear errors for each user-input field; specify Traditional Chinese and Taiwan usage for user-facing interfaces; for page-based interfaces, identify target viewport dimensions and require no page-level scrolling while keeping overflow operable and unclipped; document sensitive-data handling; and include at least one test case per feature plus a case for every identified edge case in the Verification Plan. State when a constraint does not apply and why.
+   Apply all MUST requirements from the project constitution. In particular, keep scope to the accepted MVP; define validation and clear errors for each user-input field; specify Traditional Chinese and Taiwan usage for user-facing interfaces; for page-based interfaces, identify target viewport dimensions, use available space for primary controls and work areas, require no page-level scrolling, keep overflow operable and unclipped, and preserve active input focus, caret/selection, value, and scroll position during background updates; document sensitive-data handling; and include at least one test case per feature plus a case for every identified edge case in the Verification Plan. State when a constraint does not apply and why.
 
 6. Write the specification to SPEC_FILE using the template structure, replacing placeholders with concrete details derived from the feature description (arguments) while preserving section order and headings.
 
@@ -175,7 +175,7 @@ Given that feature description, do this:
       - [ ] Scope contains no unrequested features and identifies the MVP
       - [ ] Every user-input field has validation rules and clear invalid-input behavior
       - [ ] User-facing interface language follows Traditional Chinese and Taiwan usage, when applicable
-      - [ ] Page-based interfaces define target viewport dimensions, avoid page-level scrolling, and keep overflow operable without hiding or clipping content, when applicable
+      - [ ] Page-based interfaces define target viewport dimensions, use available space for primary work areas, avoid page-level scrolling, keep overflow operable without hiding or clipping content, and preserve active input and scroll state during background updates, when applicable
       - [ ] Sensitive-data handling prevents hard-coding and logging, when applicable
       - [ ] Verification Plan covers every feature and every identified edge case
       - [ ] PlantUML component, class, and sequence diagrams and their PNG renders are present in `./diagrams/`

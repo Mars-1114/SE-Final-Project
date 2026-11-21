@@ -1,5 +1,15 @@
 <!--
 Sync Impact Report
+- Version change: 2.0.0 → 2.1.0 (MINOR: materially expanded Principle VI to require focus-stable live updates and use of available desktop viewport space).
+- Modified principles: VI. Viewport-Fit, Reachable Overflow, and Focus Stability (preserve active input, caret/selection and scroll during background updates; keep primary controls and work areas reachable by using the available viewport).
+- Added sections: None.
+- Removed sections: None.
+- Templates: ✅ .specify/templates/spec-template.md; ✅ .specify/templates/plan-template.md; ✅ .specify/templates/tasks-template.md; N/A .specify/templates/constitution-template.md (generic principle slots support project-specific principles).
+- Spec Kit guidance: ✅ .agents/skills/speckit-specify/SKILL.md; ✅ .agents/skills/speckit-checklist/SKILL.md; ✅ .agents/skills/speckit-tasks/SKILL.md; ✅ .agents/skills/speckit-plan/SKILL.md reviewed (loads the principle dynamically; no text change required).
+- Dependent feature docs: N/A for 001–003; this amendment establishes criteria for subsequent specifications and does not retroactively change their accepted scope.
+- Runtime guidance: ✅ README.md reviewed; no conflicting live-update or layout rule is defined there.
+- Deferred TODO: Original ratification date is unknown and must be filled in when confirmed.
+
 - Version change: 1.2.0 → 2.0.0 (MAJOR: redefined the project-wide input baseline from touch-capable to computer-operated interfaces).
 - Modified principles: VI. Viewport-Fit Layout and Reachable Overflow (now assumes computer use and requires mouse and keyboard access; touch validation is out of scope).
 - Added sections: None.
@@ -36,15 +46,15 @@ During the `speckit.plan` phase, these diagrams MUST serve as the primary bluepr
 
 After code generation in the `speckit.implement` phase, the implementation MUST be validated against the diagrams to ensure the final code is consistent with them.
 
-### VI. Viewport-Fit Layout and Reachable Overflow
-All users are assumed to operate the application on a computer. For every user-facing page, the outer document MUST fit each specified target viewport and MUST NOT create page-level horizontal or vertical scrolling. Content that exceeds the available viewport space MUST remain fully reachable in an operable internal region through mouse and keyboard interactions. Touch interaction is not an acceptance requirement. The implementation MUST NOT hide or clip content to suppress overflow. This keeps the full interface usable within the computer window assigned to it.
+### VI. Viewport-Fit, Reachable Overflow, and Focus Stability
+All users are assumed to operate the application on a computer. For every user-facing page, the outer document MUST fit each specified target viewport and MUST NOT create page-level horizontal or vertical scrolling. Primary controls and the main work areas MUST use the available viewport space so routine work does not require long page scrolling; long content MUST remain fully reachable in an operable internal region through mouse and keyboard interactions. Background synchronization MUST NOT reload or navigate the page, remove or replace an actively edited field, change its value, focus, caret or selection, or move the user's scroll position. Touch interaction is not an acceptance requirement. The implementation MUST NOT hide or clip content to suppress overflow. This keeps the full interface usable within the computer window assigned to it.
 
 ## Implementation Constraints
 
 - Keep implementation and task scope within the agreed MVP.
 - Define validation rules and expected error behavior for each applicable user-input flow.
 - Keep user-facing interface text in Traditional Chinese and Taiwan usage, subject to Principle II.
-- For every user-facing page, specify target computer-browser viewport dimensions and keep the outer document within them without page-level scrolling. Route overflow through an operable internal region reachable by mouse and keyboard; do not hide or clip content. Touch interaction is not an acceptance requirement.
+- For every user-facing page, specify target computer-browser viewport dimensions and keep the outer document within them without page-level scrolling. Use the available space for primary controls and work areas; route long content through operable internal regions reachable by mouse and keyboard. Background updates must preserve active input, focus, caret/selection and scroll position. Do not hide or clip content. Touch interaction is not an acceptance requirement.
 - Do not expose sensitive values in source code, fixtures, test output, or logs. Use safe synthetic test data and the required secret handling.
 - Choose implementation complexity in proportion to the documented need.
 
@@ -60,6 +70,6 @@ All users are assumed to operate the application on a computer. For every user-f
 
 This Constitution governs feature specifications, plans, tasks, implementation, and completion review. Amendments MUST be made explicitly in this file and synchronized with dependent templates and workflow guidance. Each amendment MUST record its version rationale and date in the Sync Impact Report.
 
-Use semantic versioning: MAJOR for incompatible principle changes; MINOR for adding principles or sections or materially expanding requirements; PATCH for clarifications that do not change requirements. Reviewers MUST check scope, input validation, interface language, sensitive-data handling, viewport fit and reachable overflow, and test coverage at specification, planning, implementation, and completion review. Any deviation MUST be documented with its rationale in the feature plan and reviewed before implementation.
+Use semantic versioning: MAJOR for incompatible principle changes; MINOR for adding principles or sections or materially expanding requirements; PATCH for clarifications that do not change requirements. Reviewers MUST check scope, input validation, interface language, sensitive-data handling, viewport fit and reachable overflow, live-update focus stability, and test coverage at specification, planning, implementation, and completion review. Any deviation MUST be documented with its rationale in the feature plan and reviewed before implementation.
 
-**Version**: 2.0.0 | **Ratified**: TODO(RATIFICATION_DATE): original adoption date unknown | **Last Amended**: 2026-11-19
+**Version**: 2.1.0 | **Ratified**: TODO(RATIFICATION_DATE): original adoption date unknown | **Last Amended**: 2026-11-21

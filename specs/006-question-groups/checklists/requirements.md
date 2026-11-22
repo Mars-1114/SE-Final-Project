@@ -38,7 +38,7 @@
 
 ## Notes
 
-All checklist items passed on the first validation review. Evidence and findings:
+All checklist items pass against the current specification. Evidence and findings:
 
 | Item | Result | Evidence or issue |
 | --- | --- | --- |
@@ -47,23 +47,23 @@ All checklist items passed on the first validation review. Evidence and findings
 | Content: stakeholder language | PASS | User Stories describe what teachers and students do and see; marker grammar is included only where needed to define the supplied document format. |
 | Content: mandatory sections | PASS | User Scenarios & Testing, Project Constraints, Requirements, Key Entities, Success Criteria, Verification Plan, and Assumptions are completed. |
 | Requirements: clarifications | PASS | No clarification marker occurs in spec.md. |
-| Requirements: testability | PASS | FR-005–FR-010 define full-group selection, deletion, and answer acceptance or rejection. |
-| Requirements: measurable outcomes | PASS | SC-001–SC-006 specify counts, 100% integrity, zero partial acceptance, time limits, and viewport checks. |
+| Requirements: testability | PASS | FR-005–FR-010 and FR-016–FR-017 define full-group selection, deletion, mixed-batch outcomes, recall, and resubmission. |
+| Requirements: measurable outcomes | PASS | SC-001–SC-007 specify counts, 100% integrity, zero partial group transitions, time limits, and viewport checks. |
 | Requirements: technology-agnostic criteria | PASS | Success Criteria measure teacher/student tasks, data correctness, and interface operation. |
 | Requirements: acceptance scenarios | PASS | Each of the three user stories includes independent tests and Given/When/Then scenarios. |
-| Requirements: edge cases | PASS | EC-01–EC-09 each have a mapped TC-E case. |
+| Requirements: edge cases | PASS | EC-01–EC-10 each have a mapped TC-E case. |
 | Requirements: bounded scope | PASS | MVP explicitly excludes new scoring, group winner rules, weighting, editors, and writing to the source document. |
 | Requirements: assumptions/dependencies | PASS | Assumptions A-01 and A-02 name the existing 002 and 003 behavior being reused. |
-| Requirements: MVP | PASS | Project Constraints limits scope to grouped import, preservation, selection, deletion, and answer submission while preserving single-question behavior. |
+| Requirements: MVP | PASS | Project Constraints limits scope to grouped import, preservation, selection, deletion, answer submission, recall and resubmission while preserving single-question behavior. |
 | Requirements: input validation | PASS | Project Constraints specifies marker, teacher selection/deletion, and student answer validation and actionable error messages. |
 | Requirements: language | PASS | Project Constraints requires Traditional Chinese and Taiwan usage for added interface text. |
 | Requirements: viewport and focus | PASS | Project Constraints specifies 390×844, 768×1024, 1280×720, and 1280×600 CSS-pixel viewports, reachable internal overflow, and preserved active input state. |
 | Requirements: sensitive data | PASS | Project Constraints limits access, forbids hard-coded or logged credentials and full answers, and requires synthetic test data. |
-| Requirements: verification coverage | PASS | TC-01–TC-08 cover feature stories; TC-E01–TC-E09 cover every listed edge case. |
+| Requirements: verification coverage | PASS | TC-01–TC-08 cover feature stories; TC-E01–TC-E10 cover every listed edge case. |
 | Requirements: diagrams | PASS | Three PlantUML sources and their PNG renders are in ./diagrams/. |
-| Readiness: functional criteria | PASS | FR-001–FR-015 map to acceptance scenarios or explicit cases in the Verification Plan. |
+| Readiness: functional criteria | PASS | FR-001–FR-017 map to acceptance scenarios or explicit cases in the Verification Plan. |
 | Readiness: primary flows | PASS | The three user stories cover import, teacher management/preparation, and student submission. |
-| Readiness: measurable outcomes | PASS | SC-001–SC-006 define verifiable outcomes for the feature flows. |
+| Readiness: measurable outcomes | PASS | SC-001–SC-007 define verifiable outcomes for the feature flows. |
 | Readiness: implementation detail | PASS | The specification describes product behavior and constraints without prescribing the application architecture or implementation stack. |
 
-No unresolved issues remain before /speckit-plan.
+No unresolved issues remain in the specification or its verification coverage.

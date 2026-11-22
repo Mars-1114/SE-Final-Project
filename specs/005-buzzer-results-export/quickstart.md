@@ -9,8 +9,8 @@
 - Node.js 24.7 或更新版本、npm，及支援 Web Locks 的桌面瀏覽器。
 - 專案既有教師與學生合成帳號；首次建立時依 README 設定 DEMO_INITIAL_PASSWORD 並執行 npm run seed:demo。
 - 已設定既有 GUIDED_NOTES_ENCRYPTION_KEY 及 server-side GOOGLE_SHEETS_API_KEY，用於加密課堂狀態與 002 公開來源讀取。
-- 一個測試用 Google Cloud project，啟用 Google Sheets API 與 Google Picker API；OAuth consent screen 加入測試老師使用的 Google 帳號。
-- 建立 OAuth Web client，加入本機 app JavaScript origin http://localhost:5173。
+- 建立測試 Google Cloud project，啟用 Drive、Sheets 與 Picker API，並加入合成教師 Google 帳號至 OAuth 測試使用者。
+- 建立 OAuth Web client，註冊本機應用程式 origin `http://localhost:5173`，將 client secret 設為僅供伺服器讀取的 `GOOGLE_OAUTH_CLIENT_SECRET` 環境變數。
 - 建立 Picker Browser API key，限制為 app 本機 HTTP referrer、Google Picker API；依 Google Picker 官方需求，允許 Picker iframe 使用 docs.google.com。
 - 以 .env.local 設定 VITE_GOOGLE_CLIENT_ID、VITE_GOOGLE_PICKER_API_KEY、VITE_GOOGLE_CLOUD_PROJECT_NUMBER。這三者是瀏覽器使用的公開設定，需設定 API／來源限制，不得當作秘密或放入其他來源的環境。
 - 準備一份合成 Google Sheets 學習單，含多題 Q/A 標記，且授權測試老師帳號有編輯權。不要使用學生真實資料或正式課程文件。
@@ -32,14 +32,16 @@
 ## End-to-end acceptance
 
 1. 匯入測試 Google Sheets。確認題目標記與原 $A<n>$ 填答標記已動態解析，並完成至少兩個組別、兩個題目的搶答。
-2. 在 round-ended 結果頁確認教師看到目前 winner。按匯出後，首次授權會開啟 Google Picker；選取與活動原始文件相同的測試表。不同文件或取消選取時，確認沒有寫入。
+2. 在 round-ended 結果頁按匯出，完成 Google 授權碼流程並在 Picker 選取原文件。取消或選錯文件時確認未寫入。
 3. 有成功答案的題目於對應來源格寫入答案與既有 groupCode，例如 正確答案_G01；驗收答案包含換行及特殊符號。無成功答案、尚未開始及未產生結果的題目保留原 $A<n>$。確認其他格值、公式、樣式、合併及工作表未變。
 4. 老師退回目前 winner。若有遞補組別，再匯出並確認同一來源格更新為遞補答案與組別，不附加舊內容。若沒有有效候選，或從目前 Guided Notes 刪除題目後匯出，確認原來源格恢復原 $A<n>$ 標記。
-5. 不改變結果再次匯出；確認格值不重複、摘要計數正確、操作仍只對原活動文件生效。重新整理教師頁後，確認仍能以既有同一活動的 Google 文件授權完成重匯；切換至新活動時需重新執行其授權流程。
+5. 建立同一次匯出同時保留一個原佔位符並恢復另一個的情境，確認摘要佔位符題數為 2。重新整理後在同一活動重匯，確認沿用有效授權且沒有新 Picker。用相同 Google Sheets 建立新活動（先復原匯入標記），確認首次匯出須完成新的活動授權；再驗證到期及撤銷也須重授權。
 6. 匯出前在 Google Sheets 手動修改一個目標格；確認頁面顯示暫停編輯提醒、衝突題號及未寫入，且批次其他格也未被部分更新。另將原 placeholder 或上次輸出值移至其他儲存格，確認指出題號並要求移回原位置；來源標記／格子遺失時不可猜測位置。再測試權限撤銷、來源刪除、錯誤 Picker 檔案及權杖逾時，確認沒有成功訊息或未授權寫入。
-7. 透過可控制的 Google API fake 分別模擬寫入逾時後「所有值已更新」、「所有值維持原值」、「值混合／回讀失敗」。確認依序完成、可安全重試、或顯示待確認訊息；不能直接重送不確定的批次。
+7. 用 Google API 測試替身暫停第一批並觸發退回答案、重試與同文件的新活動匯出。模擬逾時後讀到舊值、預定值、混合值及讀取失敗，分別驗證可重試確認、可確認格值成功或提示檢查。原批次沒有明確結束前，同文件的新請求不得再送批次。讓原批次晚到並明確結束後，核對下一次匯出使用最新快照。全部值符合但批次仍未結束時，確認成功摘要同時顯示暫停編輯提醒；重新整理後限制仍在，原批次確認結束後才解除。另模擬程序重啟，確認文件寫入限制保留。
 8. 完成一次有結果匯出，再用瀏覽器重新開啟學生組別頁。確認學生端仍只有 003 規定的結束階段 winner 與 groupCode，沒有匯出控制、授權狀態、其他組答案或儲存格位置。
-9. 在 390×844、768×1024、1280×720、1280×600 CSS 像素及 100% 縮放測試匯出按鈕、暫停編輯提醒、busy 狀態、成功摘要及錯誤訊息。所有內容可用滑鼠及鍵盤到達；外層頁面不水平／垂直捲動；匯出前後焦點和頁面／內部捲動位置不跳動。
+9. 在 390×844、768×1024、1280×720、1280×600 CSS 像素及 100% 縮放測試匯出按鈕、提醒、進度、摘要及錯誤訊息。確認滑鼠／鍵盤可及、頁面無外層捲動且焦點及內部捲動位置穩定。
+10. 使用合成舊版活動，分別提供同一份匯入保存的原始映射，以及僅能從現行文件找到唯一移動標記的資料。確認前者可依原始證據驗證位置，後者指出缺少原始映射的題號且整批無寫入。
+11. 以測試替身讓 A、B 依序完成，保留原請求並重送 A 與 B。驗證 A 回傳 `EXPORT_OPERATION_EXPIRED` 且沒有 Google 呼叫；B 回傳同一份摘要及目前寫入狀態，兩者均不送出寫入。
 
 最後一次 preflight 讀取後才發生的協作者同時編輯，Google Sheets API 無法提供 compare-and-swap 以保證偵測或阻止。驗收需確認匯出前的提醒清楚可見，並驗證預先存在且可觀察到的修改會被整批拒絕；不可宣稱涵蓋未觀察到的競爭窗口。
 

@@ -4,35 +4,67 @@ autonumber
 
 actor "老師" as Teacher
 participant "教師結果工作區" as UI
-participant "匯出資格檢查" as Guard
-participant "目前活動結果" as Results
-participant "原始填答位置與匯出狀態" as Mapping
+participant "教師活動文件授權" as Auth
+participant "匯出協調服務" as Export
+participant "權威活動結果／原始位置" as Results
+database "加密課堂狀態" as Store
 participant "Google Sheets 原文件" as Sheet
 
-Teacher -> UI : 選擇匯出結果
-UI -> Guard : 提交匯出要求
-Guard -> Guard : 確認老師身分、結束階段及結果同步
-alt 階段、同步或授權無效
-  Guard --> UI : 顯示原因並停止
-else 匯出資格有效
-  Guard -> Results : 取得已結束回合目前結果
-  Guard -> Mapping : 取得填答格、原佔位符及上次匯出值
-  Guard -> Sheet : 驗證文件、位置與目前儲存格值
-  alt 位置衝突、外部修改或文件不可寫
-    Sheet --> Guard : 回報驗證失敗
-    Guard --> UI : 顯示題號與錯誤，不部分寫入
-  else 所有目標均可安全更新
-    loop 每一題
-      alt 有有效成功答案
-        Guard -> Guard : 組合答案與既有組別代碼
-      else 無有效答案或題目已刪除
-        Guard -> Guard : 使用原始佔位符
+UI -> Export : 載入或重新整理後查詢寫入狀態
+Export -> Store : 讀取來源文件待確認狀態
+Export --> UI : 回傳寫入狀態與可重試的操作
+
+Teacher -> UI : 選擇匯出
+UI -> Auth : 檢查老師、活動與文件的現有授權
+alt 無有效授權
+  Teacher -> UI : 完成 Google 授權及 Picker 選取
+  UI -> Auth : 交換授權碼，確認原文件及編輯權
+  Auth --> UI : 回報授權結果
+else 同活動授權仍有效（含重新整理）
+  Auth --> UI : 沿用授權
+end
+
+UI -> Export : 提交活動、版本及操作識別
+Export -> Store : 核對已完成操作識別與文件待確認狀態
+alt 已完成操作重試
+  Export --> UI : 回傳最近一次摘要及寫入狀態，或回報較舊操作已過期
+else 有尚未結束的舊批次
+  Export -> Auth : 驗證原活動及老師的文件授權
+  Export -> Sheet : 具可重試操作時，僅回讀該操作的目標格
+  Export --> UI : 回報確認狀態，不送出新批次
+else 可啟動寫入
+  Export -> Auth : 驗證目前文件授權，失敗即停止
+  Export -> Results : 確認階段、版本、原始位置並鎖定快照
+  Export -> Sheet : 立即檢查所有目標原位置及格值
+  alt 缺少原始證據、位置移動或格值衝突
+    Export --> UI : 指出題號及原因，停止整批
+  else 目標有效
+    Export -> Store : 持久化待確認操作與原始／預定格值
+    Export -> Sheet : 原子批次寫入
+    Teacher -> Results : 退回答案可更新活動結果
+    note over Export, Results
+      已送出的批次維持原快照，
+      下一次匯出才讀取新版本。
+    end note
+    alt 收到明確成功
+      Sheet --> Export : 確認套用
+      Export -> Store : 保存摘要並解除同文件寫入限制
+      Export --> UI : 顯示寫入及佔位符題數
+    else 收到明確未套用的拒絕
+      Sheet --> Export : 確認未寫入
+      Export -> Store : 解除同文件寫入限制
+      Export --> UI : 提示可重新驗證後重試
+    else 回應遺失或等待逾時
+      Export -> Sheet : 回讀全部目標格
+      Export -> Store : 記錄確認結果，維持同文件寫入限制
+      Export --> UI : 分別回報格值結果與寫入待確認，保留暫停編輯提醒
+      opt 後續收到明確套用或拒絕
+        Sheet --> Export : 原批次已結束
+        Export -> Store : 更新狀態並解除同文件寫入限制
+        UI -> Export : 唯讀查詢寫入狀態
+        Export --> UI : 原批次已結束
       end
     end
-    Guard -> Sheet : 更新原填答格
-    Sheet --> Guard : 回報寫入結果
-    Guard -> Mapping : 保存最近一次成功匯出狀態
-    Guard --> UI : 顯示寫入題數與保留佔位符題數
   end
 end
 @enduml

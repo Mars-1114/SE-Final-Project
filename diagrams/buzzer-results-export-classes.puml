@@ -28,17 +28,32 @@ class SuccessfulAnswer {
 class ExportState {
   sourceDocument
   lastSuccessfulValues
+  lastOperationSummary
+  completedOperationIds
   exportedAt
 }
 
 class TeacherAuthorization {
   teacherIdentity
-  canEditSource
+  activityId
+  sourceDocumentId
+  accessToken (server memory)
+  expiresAt
+}
+
+class PendingExport {
+  sourceDocumentId
+  operationId
+  activityRevision
+  originalAndPlannedValues
+  readBackStatus
+  writeSettlement
 }
 
 class ExportSummary {
-  writtenCount
+  writtenResultCount
   placeholderCount
+  unchangedResultCount
   status
 }
 
@@ -53,11 +68,14 @@ AnswerAreaMapping "*" --> "1" GoogleSheetsDocument
 ExportState "*" --> "1" AnswerAreaMapping
 ExportState "*" --> "1" GoogleSheetsDocument
 TeacherAuthorization --> GoogleSheetsDocument : edit permission
+TeacherAuthorization --> BuzzerActivity : current binding
+PendingExport "0..1" --> "1" GoogleSheetsDocument : blocks overlapping writes
+PendingExport --> ExportState : reconcile result
 SuccessfulAnswer ..> ExportState : current value
 ExportSummary ..> BuzzerActivity : ended results
 
 note bottom of ExportState
-Tracks only the latest successful
-values for safe re-export.
+摘要計入保留與恢復的佔位符。
+待確認操作依來源文件保存，跨活動阻擋重疊寫入。
 end note
 @enduml

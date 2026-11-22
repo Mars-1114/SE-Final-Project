@@ -7,10 +7,12 @@ actor "老師" as Teacher
 actor "學生" as Student
 component "教師結果工作區" as TeacherUI
 component "學生結果檢視" as StudentUI
-component "匯出資格與結果檢查" as Guard
+component "匯出協調服務" as Guard
+component "教師活動文件授權" as Auth
+component "Google 授權與 Picker" as GoogleAuth
 component "目前搶答結果" as Results
 component "原填答位置與佔位符" as Mapping
-component "匯出狀態" as ExportState
+component "加密課堂狀態" as ExportState
 component "Google Sheets 原文件" as Sheet
 
 Teacher --> TeacherUI : 檢視、退回、匯出
@@ -18,8 +20,11 @@ Student --> StudentUI : 檢視結果
 TeacherUI --> Guard : 結束階段匯出
 Guard --> Results : 取得最新有效答案與組別
 Guard --> Mapping : 取得原始題目位置
-Guard --> ExportState : 比對上次匯出內容
-Guard --> Sheet : 檢查權限與更新對應填答格
+TeacherUI --> Auth : 首次選檔或同活動沿用授權
+Auth --> GoogleAuth : 交換授權碼及驗證文件權限
+Guard --> Auth : 依老師、活動及文件取得短期權杖
+Guard --> ExportState : 保存最近摘要與同文件待確認操作
+Guard --> Sheet : 立即驗證、原子寫入及回讀確認
 Guard --> TeacherUI : 顯示成功摘要或繁中錯誤
 Results --> TeacherUI : 結束階段結果同步
 Results --> StudentUI : 既有公開結果

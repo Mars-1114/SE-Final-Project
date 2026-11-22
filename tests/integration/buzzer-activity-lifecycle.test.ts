@@ -166,7 +166,7 @@ describe("Buzzer Activity lifecycle API", () => {
     expect(finalTeacher.activity!.phase).toBe("finished");
     const finishedStudent = await (await test.server.request(test.student, "/current")).json() as StudentEnvelope;
     expect(finishedStudent.activity).toMatchObject({ phase: "finished" });
-    expect(JSON.stringify(finishedStudent)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs|ownAnswer|status/);
+    expect(JSON.stringify(finishedStudent)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs/);
 
     const staleStart = await test.server.request(test.teacher, "/current/rounds", {
       method: "POST",

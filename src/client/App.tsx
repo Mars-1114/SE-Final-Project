@@ -141,6 +141,7 @@ export default function App() {
   }, [pageIdentity, restore]);
 
   const renderGeneration = restoreGeneration.current;
+  const isAuthenticated = view.kind === "authenticated";
 
   return (
     <main className="relative h-dvh min-h-0 overflow-hidden bg-[#f4f0e8] px-4 py-3 text-[#20312e] sm:px-8 sm:py-4 lg:py-5">
@@ -168,12 +169,12 @@ export default function App() {
         <div className="min-h-0 min-w-0 py-2">
           <div
             aria-label="課堂登入與介紹內容"
-            className="layout-scroll-region flex h-full min-h-0 min-w-0 flex-col overflow-auto overscroll-contain px-1 py-2"
+            className="layout-scroll-region flex h-full min-h-0 min-w-0 flex-col overflow-auto overscroll-auto px-1 py-2"
             role="region"
             tabIndex={0}
           >
-            <div className="my-auto grid min-w-0 grid-cols-1 items-center gap-6 py-2 lg:grid-cols-[1.05fr_0.95fr] lg:gap-12">
-              <section className="mx-auto w-full max-w-xl">
+            <div className={`${isAuthenticated ? "h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch" : "my-auto items-center"} grid min-w-0 grid-cols-1 gap-6 py-2 ${isAuthenticated ? "lg:grid-cols-1" : "lg:grid-cols-[1.05fr_0.95fr] lg:gap-12"}`}>
+              <section className={`${isAuthenticated ? "h-full min-h-0" : ""} mx-auto w-full ${isAuthenticated ? "max-w-none" : "max-w-xl"}`}>
                 {view.kind === "checking" ? (
                   <div role="status" className="rounded-[28px] border border-[#e3e8e0] bg-white p-10 text-center shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
                     <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-[#dce6de] border-t-[#315c4b]" />
@@ -217,33 +218,35 @@ export default function App() {
                 )}
               </section>
 
-              <aside className="mx-auto w-full max-w-md">
-                <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)]">
-                  <div aria-hidden="true" className="absolute -right-14 -top-16 h-52 w-52 rounded-full border border-white/10" />
-                  <div aria-hidden="true" className="absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/10" />
-                  <div className="relative">
-                    <p className="text-xs font-bold tracking-[0.22em] text-[#bed0bf]">一起學習</p>
-                    <h2 className="mt-5 text-3xl font-bold leading-snug tracking-tight">每個人都有<br />自己的課堂位置。</h2>
-                    <p className="mt-4 text-sm leading-7 text-[#cfddd0]">
-                      登入後會依照預先設定的身分與組別進入對應空間，讓課堂活動順利開始。
-                    </p>
-                    <div className="mt-9 space-y-3">
-                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">01</span>
-                        <span className="text-sm font-semibold">使用課堂帳號登入</span>
-                      </div>
-                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">02</span>
-                        <span className="text-sm font-semibold">系統辨識身分與組別</span>
-                      </div>
-                      <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
-                        <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">03</span>
-                        <span className="text-sm font-semibold">安全返回你的課堂介面</span>
+              {!isAuthenticated ? (
+                <aside className="mx-auto w-full max-w-md">
+                  <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)]">
+                    <div aria-hidden="true" className="absolute -right-14 -top-16 h-52 w-52 rounded-full border border-white/10" />
+                    <div aria-hidden="true" className="absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/10" />
+                    <div className="relative">
+                      <p className="text-xs font-bold tracking-[0.22em] text-[#bed0bf]">一起學習</p>
+                      <h2 className="mt-5 text-3xl font-bold leading-snug tracking-tight">每個人都有<br />自己的課堂位置。</h2>
+                      <p className="mt-4 text-sm leading-7 text-[#cfddd0]">
+                        登入後會依照預先設定的身分與組別進入對應空間，讓課堂活動順利開始。
+                      </p>
+                      <div className="mt-9 space-y-3">
+                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">01</span>
+                          <span className="text-sm font-semibold">使用課堂帳號登入</span>
+                        </div>
+                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">02</span>
+                          <span className="text-sm font-semibold">系統辨識身分與組別</span>
+                        </div>
+                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                          <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">03</span>
+                          <span className="text-sm font-semibold">安全返回你的課堂介面</span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              </aside>
+                </aside>
+              ) : null}
             </div>
           </div>
         </div>

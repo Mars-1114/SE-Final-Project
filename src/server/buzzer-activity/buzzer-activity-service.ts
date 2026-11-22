@@ -67,7 +67,7 @@ export class BuzzerActivityService {
   readonly groups: string[];
   readonly eventHub: ActivityEventHub;
   readonly clock: ActivityClock;
-  readonly operations = new ActivityOperationCoordinator();
+  readonly operations: ActivityOperationCoordinator;
   private readonly now: () => number;
   private clockTickPending = false;
 
@@ -82,6 +82,7 @@ export class BuzzerActivityService {
       nowWall: this.now,
       onTick: () => this.tickClock(),
     });
+    this.operations = new ActivityOperationCoordinator();
   }
 
   async readAggregate(): Promise<ClassroomAggregate> {
@@ -238,10 +239,19 @@ export class BuzzerActivityService {
     ensureActive: () => boolean,
   ): Promise<BuzzerSubmissionReceipt> {
     const reservation = this.operations.reserve(this.clock.monotonicNow(), identity.groupId ?? "");
-    const receivedAtWall = this.now();
-    const request = validateSubmissionRequest(requestValue);
-    const receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
-    const deadlineAt = this.clock.deadlineAt(roundId);
+    let receivedAtWall: number;
+    let request: SubmitBuzzerAnswersRequest;
+    let receiveClock: ReturnType<ActivityClock["snapshot"]>;
+    let deadlineAt: number | undefined;
+    try {
+      receivedAtWall = this.now();
+      request = validateSubmissionRequest(requestValue);
+      receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
+      deadlineAt = this.clock.deadlineAt(roundId);
+    } catch (cause) {
+      this.operations.abandon(reservation);
+      throw cause;
+    }
     return this.operations.enqueue("student-batch", identity.groupId ?? "", reservation, () =>
       this.persistSubmissionBatch(identity, roundId, request, reservation, receivedAtWall, receiveClock, deadlineAt, ensureActive));
   }
@@ -254,10 +264,19 @@ export class BuzzerActivityService {
     ensureActive: () => boolean,
   ): Promise<void> {
     const reservation = this.operations.reserve(this.clock.monotonicNow(), identity.groupId ?? "");
-    const receivedAtWall = this.now();
-    const request = validateRecallRequest(requestValue);
-    const receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
-    const deadlineAt = this.clock.deadlineAt(roundId);
+    let receivedAtWall: number;
+    let request: RecallBuzzerAnswerRequest;
+    let receiveClock: ReturnType<ActivityClock["snapshot"]>;
+    let deadlineAt: number | undefined;
+    try {
+      receivedAtWall = this.now();
+      request = validateRecallRequest(requestValue);
+      receiveClock = this.clock.snapshotAt(roundId, reservation.receivedAtMonotonic);
+      deadlineAt = this.clock.deadlineAt(roundId);
+    } catch (cause) {
+      this.operations.abandon(reservation);
+      throw cause;
+    }
     return this.operations.enqueue("recall", identity.groupId ?? "", reservation, async () => {
       requireStudent(identity);
       requireActive(ensureActive);
@@ -439,6 +458,7 @@ export class BuzzerActivityService {
       const activity = requireCurrentActivity(aggregate, request.activityId);
       const round = activity.rounds.find((candidate) => candidate.id === roundId);
       if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
+      if (activity.currentRoundId !== roundId) throw failure(409, "INVALID_PHASE", "此輪已不是目前搶答輪次，無法重播送出結果。");
       const orderedAnswers = orderAnswers(round.questionNumbers, request.answers);
       const fingerprint = createHash("sha256").update(JSON.stringify({
         roundId,
@@ -472,6 +492,7 @@ export class BuzzerActivityService {
 
       let workingActivity = activity;
       const submissions: GroupSubmission[] = [];
+      const receiveOrder = nextReceiveOrder(activity);
       for (const answer of orderedAnswers) {
         if (!eligible.has(answer.questionNumber)) continue;
         const submission: GroupSubmission = {
@@ -483,6 +504,7 @@ export class BuzzerActivityService {
           answerText: answer.answer,
           receivedAt: new Date(receivedAtWall).toISOString(),
           receiveSequence: reservation.receiveSequence,
+          receiveOrder,
           remainingTimeAtReceiveMs: receiveClock?.remainingTimeMs ?? round.remainingAtCheckpointMs,
           successfulCountSnapshot: countSuccessfulAnswers(workingActivity, groupCode),
           status: "submitted",
@@ -499,6 +521,7 @@ export class BuzzerActivityService {
         roundId,
         receivedAt: new Date(receivedAtWall).toISOString(),
         receiveSequence: reservation.receiveSequence,
+        receiveOrder,
         remainingTimeAtReceiveMs: receiveClock?.remainingTimeMs ?? round.remainingAtCheckpointMs,
         requestFingerprint: fingerprint,
         questionNumbers: submissions.map((item) => item.questionNumber),
@@ -632,11 +655,17 @@ export class BuzzerActivityService {
       questions: activity.questionSnapshot.filter((question) => selected.has(question.questionNumber)).map((question) => {
         const winner = currentWinner(activity.rounds.flatMap((round) => round.submissions)
           .filter((submission) => submission.questionNumber === question.questionNumber));
+        const ownRecords = activity.rounds.flatMap((round) => round.submissions)
+          .filter((submission) => submission.questionNumber === question.questionNumber && submission.groupCode === groupCode);
+        const own = ownRecords[ownRecords.length - 1];
         return {
           questionNumber: question.questionNumber,
           text: question.text,
           displayOrder: question.displayOrder,
           winner: winner?.answerText ? { questionNumber: question.questionNumber, answer: winner.answerText, groupCode: winner.groupCode } : null,
+          ownAnswer: own && own.status !== "recalled" && own.answerText !== null
+            ? { questionNumber: question.questionNumber, answer: own.answerText, status: own.status }
+            : null,
         };
       }),
     };
@@ -667,7 +696,8 @@ export class BuzzerActivityService {
         return;
       }
       if (snapshot.remainingTimeMs === 0 && !snapshot.storageBlocked) {
-        await this.expireRound(activity.id, round.id, activity.phaseRevision);
+        const deadlineAt = this.clock.deadlineAt(round.id);
+        if (deadlineAt !== undefined) await this.expireRound(activity.id, round.id, activity.phaseRevision, deadlineAt);
       }
     } finally {
       this.clockTickPending = false;
@@ -696,12 +726,15 @@ export class BuzzerActivityService {
     }
   }
 
-  private async expireRound(activityId: string, roundId: string, phaseRevision: string): Promise<void> {
-    const reservation = this.operations.reserve(this.clock.deadlineAt(roundId) ?? this.clock.monotonicNow());
+  private async expireRound(activityId: string, roundId: string, phaseRevision: string, activeDeadline?: number): Promise<void> {
+    const deadline = activeDeadline ?? this.clock.deadlineAt(roundId);
+    if (deadline === undefined) return;
+    const reservation = this.operations.reserve(deadline);
     await this.operations.enqueue("expiry", "", reservation, () => this.coordinator.run(async () => {
       const aggregate = await this.readAggregate();
       const activity = currentActivityFrom(aggregate);
-      if (!activity || activity.id !== activityId || activity.phase !== "rushing" || activity.phaseRevision !== phaseRevision) return;
+      if (!activity || activity.id !== activityId || activity.phase !== "rushing" || activity.phaseRevision !== phaseRevision ||
+        this.clock.deadlineAt(roundId) !== deadline) return;
       const round = activity.rounds.find((candidate) => candidate.id === roundId && candidate.status === "running");
       if (!round || this.clock.snapshot(roundId)?.remainingTimeMs !== 0) return;
       const nowIso = new Date(this.now()).toISOString();
@@ -762,6 +795,14 @@ function currentActivityFrom(aggregate: ClassroomAggregate): BuzzerActivityRecor
   return activity && isActivity(activity) ? activity : null;
 }
 
+function nextReceiveOrder(activity: BuzzerActivityRecord): number {
+  const storedOrders = activity.rounds.flatMap((round) => [
+    ...round.submissions.map((submission) => submission.receiveOrder),
+    ...round.operations.map((operation) => operation.receiveOrder),
+  ]).filter((value): value is number => value !== undefined && Number.isInteger(value) && value >= 0);
+  return Math.max(0, ...storedOrders) + 1;
+}
+
 function mapModelError(cause: unknown): BuzzerActivityServiceError {
   if (cause instanceof BuzzerActivityModelError) {
     return cause.code === "INVALID_DURATION"
@@ -791,7 +832,7 @@ function validateSubmissionRequest(value: unknown): SubmitBuzzerAnswersRequest {
     }
     const answer = entry.answer.trim();
     const length = Array.from(answer).length;
-    if (length < 1 || length > 2_000) throw failure(400, "INVALID_ANSWER", "每題答案需為 1 到 2,000 個字元。");
+    if (length < 1 || length > 2_000) throw failure(400, "INVALID_ANSWER", "每題答案去除前後空白後，需為 1 到 2,000 個 Unicode 碼點。");
     seen.add(entry.questionNumber);
     answers.push({ questionNumber: entry.questionNumber, answer });
   }

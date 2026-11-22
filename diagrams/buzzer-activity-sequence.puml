@@ -50,7 +50,8 @@ alt Admitted request with at least one eligible answer
   Coordinator -> Store : Atomic save of eligible answers and complete per-item receipt
   Store --> Coordinator : Commit succeeds
   Coordinator -> Events : Publish activity revision only
-  Activity --> SUI : Per-question receipt; show accepted own answer read-only
+  Activity --> SUI : Per-question acceptance receipt; no answer text
+  SUI -> SUI : Within 1 second of receipt, show trimmed accepted text read-only
   SUI -> Activity : Fetch current group-scoped view
   Activity --> SUI : Own submitted/returned answer text and status
   Events --> TUI : Submission notification
@@ -69,14 +70,19 @@ SUI -> Activity : Fetch the current permitted view
 Activity --> SUI : Activity state plus this group's answer state only
 note over SUI
 Apply status changes in place. Do not reload or navigate the page.
-Keep the active field, text, caret/selection and scroll position stable.
+While the question remains editable, keep the active field, text,
+caret/selection and scroll position stable.
 Do not let an older view overwrite a newer submit or recall result.
 end note
 
 == Order teacher controls with submissions ==
-Teacher -> TUI : Pause or end round
-TUI -> Activity : Submit activity/round and expected phase revision
-Activity -> Coordinator : Enqueue with server receive time and sequence
+alt Teacher pauses or ends the round early
+  Teacher -> TUI : Pause or end round
+  TUI -> Activity : Submit activity/round and expected phase revision
+  Activity -> Coordinator : Enqueue with server receive time and sequence
+else Shared countdown reaches zero
+  Activity -> Coordinator : Close the round after settling the cutoff tick
+end
 note over Coordinator
 Seal each receive tick after outstanding admissions resolve.
 Earlier eligible batches settle before the teacher action.
@@ -89,7 +95,16 @@ Coordinator -> Store : Save phase and remaining time atomically
 Coordinator -> Events : Publish activity ID and view revision only
 Events --> SUI : Paused or round-end notification
 SUI -> Activity : Fetch permitted view
-Activity --> SUI : Paused draft state or read-only winners
+alt Round is paused
+  Activity --> SUI : Paused phase and group-scoped answer state
+  SUI -> SUI : Keep editable drafts and input position
+else Round has ended
+  Activity --> SUI : Current group's submitted/returned answers plus public winners and groups
+  SUI -> SUI : Render read-only round results on the same page
+  opt An answer field had keyboard focus before the transition
+    SUI -> SUI : Move keyboard focus to the results heading
+  end
+end
 
 == Return and end the activity ==
 Teacher -> TUI : Return an answer in an allowed end view
@@ -99,8 +114,8 @@ Coordinator -> Coordinator : Lock returned answer and promote next rank
 Coordinator -> Store : Save result and rates atomically
 Coordinator -> Events : Publish updated revision only
 Events --> SUI : Result change notification
-SUI -> Activity : Fetch student-safe winners
-Activity --> SUI : Own submitted answers plus successful answers and groups only
+SUI -> Activity : Fetch role-scoped results
+Activity --> SUI : Current group's submitted/returned answers plus public winners and groups
 
 opt Teacher returns from round results to preparation
   Teacher -> TUI : Prepare another round
@@ -118,7 +133,7 @@ Coordinator -> Store : Save finalized activity atomically
 Coordinator -> Events : Publish final result revision only
 Events --> SUI : Activity-end notification
 SUI -> Activity : Fetch student-safe summary
-Activity --> SUI : Own submitted answers and public winners; no submission controls
+Activity --> SUI : Current group's submitted/returned answers plus public winners and groups
 
 == Restore after service restart ==
 Coordinator -> Store : Attempt a remaining-time checkpoint every four seconds

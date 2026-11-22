@@ -69,6 +69,57 @@ function createService() {
 }
 
 describe("BuzzerActivityService submissions", () => {
+  it("returns a submitted or returned answer only to its owner in ended results", async () => {
+    const context = createService();
+    try {
+      const started = await context.start(["1"]);
+      const roundId = started.currentRoundId!;
+      await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id,
+        operationId: "g01-private",
+        answers: [{ questionNumber: "1", answer: "  G01 私人答案  " }],
+      }, () => true);
+      await context.service.submitAnswers(student("G02"), roundId, {
+        activityId: started.id,
+        operationId: "g02-winner",
+        answers: [{ questionNumber: "1", answer: "G02 成功答案" }],
+      }, () => true);
+      const beforeReturn = await context.service.getCurrentView(teacher) as { activity: NonNullable<typeof started> };
+      const returned = await context.service.returnAnswer(teacher, {
+        activityId: started.id,
+        expectedRevision: beforeReturn.activity.revision,
+        roundId,
+        questionNumber: "1",
+        groupCode: "G01",
+      }, () => true);
+      const ended = await context.service.endRound(teacher, {
+        activityId: started.id,
+        expectedPhaseRevision: returned.activity!.phaseRevision,
+      }, roundId, () => true);
+      expect(ended.activity?.phase).toBe("round-ended");
+
+      const g01View = await context.service.getCurrentView(student("G01")) as {
+        role: "student";
+        activity: { questions: Array<{ ownAnswer: unknown; winner: unknown }> };
+      };
+      const g02View = await context.service.getCurrentView(student("G02")) as {
+        role: "student";
+        activity: { questions: Array<{ ownAnswer: unknown; winner: unknown }> };
+      };
+      expect(g01View.activity.questions[0]).toMatchObject({
+        ownAnswer: { questionNumber: "1", answer: "G01 私人答案", status: "returned" },
+        winner: { questionNumber: "1", answer: "G02 成功答案", groupCode: "G02" },
+      });
+      expect(g02View.activity.questions[0]).toMatchObject({
+        ownAnswer: { questionNumber: "1", answer: "G02 成功答案", status: "submitted" },
+      });
+      expect(JSON.stringify(g02View)).not.toContain("G01 私人答案");
+      expect(JSON.stringify(g02View)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs/);
+    } finally {
+      context.service.dispose();
+    }
+  });
+
   it("commits partial batch outcomes atomically in display order and returns stable replays", async () => {
     const context = createService();
     try {

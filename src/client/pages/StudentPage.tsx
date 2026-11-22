@@ -17,6 +17,7 @@ export default function StudentPage({ identity, pageId = "", activityView = null
     <StudentBuzzerActivity
       view={studentView}
       pageId={pageId}
+      sessionId={identity.accountId}
       groupCode={identity.groupId ?? ""}
       recovering={activityRecovering}
       refreshMessage={activityMessage}

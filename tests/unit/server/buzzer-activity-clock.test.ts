@@ -49,6 +49,35 @@ describe("ActivityClock", () => {
     clock.dispose();
   });
 
+  it("preserves elapsed progress when a delayed checkpoint commits", () => {
+    let monotonic = 0;
+    const clock = new ActivityClock({ nowMonotonic: () => monotonic, tickIntervalMs: 60_000 });
+    clock.start("delayed-round", 20_000);
+    monotonic = 4_000;
+    const sampled = clock.sampleForCheckpoint("delayed-round");
+    expect(sampled).toBe(16_000);
+
+    monotonic = 6_000;
+    expect(clock.snapshot("delayed-round")).toMatchObject({ remainingTimeMs: 15_000, storageBlocked: true });
+    clock.checkpointCommitted("delayed-round", sampled!);
+    expect(clock.snapshot("delayed-round")).toMatchObject({ remainingTimeMs: 15_000, projectionFloorMs: 10_000, storageBlocked: false });
+
+    monotonic = 7_000;
+    expect(clock.snapshot("delayed-round")?.remainingTimeMs).toBe(14_000);
+    clock.dispose();
+  });
+
+  it("does not hold or block an expired clock when its floor is zero", () => {
+    let monotonic = 0;
+    const clock = new ActivityClock({ nowMonotonic: () => monotonic, tickIntervalMs: 60_000 });
+    clock.start("zero-floor-round", 4_000);
+    monotonic = 5_000;
+    expect(clock.snapshot("zero-floor-round")).toMatchObject({ remainingTimeMs: 0, projectionFloorMs: 0, storageBlocked: false });
+    clock.checkpointFailed("zero-floor-round");
+    expect(clock.snapshotAt("zero-floor-round", 4_000)).toMatchObject({ remainingTimeMs: 0, storageBlocked: false });
+    clock.dispose();
+  });
+
   it("recovers only the current running round to its saved checkpoint and leaves archives untouched", async () => {
     const aggregate = makeClassroomAggregate() as ClassroomAggregate;
     const active = createBuzzerActivity(makeGuidedNotesFixture(1), 1_000);

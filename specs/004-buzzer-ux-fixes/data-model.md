@@ -32,7 +32,7 @@ Unsubmitted answer text held in the original page's sessionStorage, as in 003.
 
 - **Fields**: pageId, activityId, roundId, answerTextByQuestion.
 - **Relationship**: scoped to one authenticated page, activity, and round; never uploaded or shared with another group.
-- **Behavior**: preserve its value, focused input, caret/selection, page scroll, and internal scroll during background synchronization. On submit, retain accepted text in a temporary client pending state until the authorized view confirms the server value. Rejected or unconfirmed text stays editable. On successful recall, restore the last accepted text to the editable draft. Clear drafts only under the existing 003 logout/session/activity/round rules.
+- **Behavior**: preserve its value, focused input, caret/selection, page scroll, and internal scroll during background synchronization. On submit, retain the server-normalized accepted text in a temporary client pending state until the authorized view confirms the server value. Rejected or unconfirmed text stays editable. On successful recall, restore the last accepted text to the editable draft. Clear drafts only under the existing 003 logout/session/activity/round rules.
 
 ## Teacher projection
 
@@ -49,6 +49,6 @@ A transient view over the existing TeacherActivityRecordDto, not a server entity
 
 - Server-accepted submission and return state always overrides temporary client state after a current authorized snapshot is applied.
 - An old GET or SSE-derived refresh cannot overwrite a later accepted submit, recall, or return. Reuse the 003 view revision and refresh-controller ordering.
-- A submit receipt confirms per-question acceptance but carries no answer text. Until the current view reflects the accepted answer, retain and lock the corresponding local text; do not erase it or label a rejected item as accepted.
+- A submit receipt confirms per-question acceptance but carries no answer text. Until the current view reflects the accepted answer, retain and lock the submitted value after applying the server's leading/trailing whitespace removal and preserving internal line breaks. Only a confirmed item receives the submitted status.
 - The result view is assembled from existing round submissions and the server-derived group identity; no new database query route is introduced.
 

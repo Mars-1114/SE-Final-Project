@@ -9,12 +9,13 @@ import { ClassroomMutationCoordinator } from "../../src/server/classroom-mutatio
 import { SessionRegistry } from "../../src/server/sessions/session-registry.js";
 import { makeClassroomAggregate } from "../unit/server/buzzer-activity-fixtures.js";
 import { createActivityTestPrincipal, createActivityTestWorkspace, serveActivityTestApp } from "./buzzer-activity-harness.js";
+import type { StudentBuzzerActivityView } from "../../src/shared/buzzer-activity-contracts.js";
 
 const workspaces: Awaited<ReturnType<typeof createActivityTestWorkspace>>[] = [];
 const servers: Awaited<ReturnType<typeof serveActivityTestApp>>[] = [];
 const activityServices: BuzzerActivityService[] = [];
 
-async function setup() {
+async function setup(questionNumbers = ["1", "2", "3"]) {
   const workspace = await createActivityTestWorkspace();
   workspaces.push(workspace);
   await workspace.store.saveAggregate(makeClassroomAggregate());
@@ -48,7 +49,7 @@ async function setup() {
     body: JSON.stringify({
       activityId: activity.id,
       expectedPhaseRevision: activity.phaseRevision,
-      questionNumbers: ["1", "2", "3"],
+      questionNumbers,
       durationMinutes: 1,
     }),
   });
@@ -145,6 +146,48 @@ describe("Buzzer Activity submission API", () => {
     expect(await test.workspace.store.readAggregate()).toEqual(beforeAllConflict);
   });
 
+  it("rejects an idempotent retry after a different round becomes current", async () => {
+    const test = await setup(["1"]);
+    const oldRoundId = test.roundId;
+    const oldRoundPath = "/current/rounds/" + oldRoundId + "/submissions";
+    const body = {
+      activityId: test.activity.id,
+      operationId: "round-one-retry",
+      answers: [{ questionNumber: "1", answer: "第一輪答案" }],
+    };
+    const first = await test.server.request(test.g01, oldRoundPath, { method: "POST", body: JSON.stringify(body) });
+    expect(first.status).toBe(200);
+
+    const ended = await test.server.request(test.teacher, `/current/rounds/${oldRoundId}/end`, {
+      method: "POST",
+      body: JSON.stringify({ activityId: test.activity.id, expectedPhaseRevision: test.activity.phaseRevision }),
+    });
+    const endedView = await ended.json() as TeacherViewEnvelope;
+    const preparing = await test.server.request(test.teacher, "/current/return-to-preparation", {
+      method: "POST",
+      body: JSON.stringify({ activityId: test.activity.id, expectedPhaseRevision: endedView.activity!.phaseRevision }),
+    });
+    const preparingView = await preparing.json() as TeacherViewEnvelope;
+    const nextRoundResponse = await test.server.request(test.teacher, "/current/rounds", {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: test.activity.id,
+        expectedPhaseRevision: preparingView.activity!.phaseRevision,
+        questionNumbers: ["2"],
+        durationMinutes: 1,
+      }),
+    });
+    expect(nextRoundResponse.status).toBe(200);
+    const nextRound = await nextRoundResponse.json() as TeacherViewEnvelope;
+    expect(nextRound.activity!.currentRoundId).not.toBe(oldRoundId);
+
+    const beforeRetry = await test.workspace.store.readAggregate();
+    const retry = await test.server.request(test.g01, oldRoundPath, { method: "POST", body: JSON.stringify(body) });
+    expect(retry.status).toBe(409);
+    expect(await retry.json()).toMatchObject({ code: "INVALID_PHASE" });
+    expect(await test.workspace.store.readAggregate()).toEqual(beforeRetry);
+  });
+
   it("recalls and resubmits, promotes the next winner after return, and narrows the ended student DTO", async () => {
     const test = await setup();
     const roundPath = "/current/rounds/" + test.roundId + "/submissions";
@@ -209,13 +252,28 @@ describe("Buzzer Activity submission API", () => {
       activity: {
         id: test.activity.id, revision: expect.any(String), phase: "round-ended",
         questions: [
-          { questionNumber: "1", winner: { questionNumber: "1", answer: "G02 遞補答案", groupCode: "G02" } },
-          { questionNumber: "2", winner: null },
-          { questionNumber: "3", winner: { questionNumber: "3", answer: "結束後退回的答案", groupCode: "G02" } },
+          {
+            questionNumber: "1",
+            winner: { questionNumber: "1", answer: "G02 遞補答案", groupCode: "G02" },
+            ownAnswer: { questionNumber: "1", answer: "G01 正式答案", status: "returned" },
+          },
+          { questionNumber: "2", winner: null, ownAnswer: null },
+          { questionNumber: "3", winner: { questionNumber: "3", answer: "結束後退回的答案", groupCode: "G02" }, ownAnswer: null },
         ],
       },
     });
-    expect(JSON.stringify(studentEnded)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs|ownAnswer|status/);
+    expect(JSON.stringify(studentEnded)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs/);
+
+    const studentG02Ended = await (await test.server.request(test.g02, "/current")).json() as StudentViewEnvelope;
+    expect(studentG02Ended).toMatchObject({
+      activity: { questions: [
+        { questionNumber: "1", ownAnswer: { questionNumber: "1", answer: "G02 遞補答案", status: "submitted" } },
+        { questionNumber: "2", ownAnswer: null },
+        { questionNumber: "3", ownAnswer: { questionNumber: "3", answer: "結束後退回的答案", status: "submitted" } },
+      ] },
+    });
+    expect(JSON.stringify(studentG02Ended)).not.toContain("G01 正式答案");
+    expect(JSON.stringify(studentG02Ended)).not.toMatch(/submittedGroupCounts|rank|remainingTimeAtReceiveMs/);
 
     const returnEnded = await test.server.request(test.teacher, "/current/answers/return", {
       method: "POST",
@@ -252,6 +310,13 @@ describe("Buzzer Activity submission API", () => {
     const finishedAfterReturn = await returnFinished.json() as TeacherViewEnvelope;
     expect(finishedAfterReturn.activity!.phase).toBe("finished");
     expect(finishedAfterReturn.activity!.rounds[0]!.winners.find((winner) => winner.questionNumber === "3")).toBeUndefined();
+    const studentFinished = await (await test.server.request(test.g02, "/current")).json() as StudentViewEnvelope;
+    const studentFinishedActivity = studentFinished.activity;
+    if (!studentFinishedActivity || studentFinishedActivity.phase !== "finished") throw new Error("Expected a finished student view.");
+    expect(studentFinishedActivity.questions.find((question) => question.questionNumber === "3")?.ownAnswer).toEqual({
+      questionNumber: "3", answer: "結束後退回的答案", status: "returned",
+    });
+    expect(JSON.stringify(studentFinished)).not.toContain("G01 正式答案");
   });
 
   it("rejects malformed, blank, overlong, and unselected answers without changing encrypted state", async () => {
@@ -259,7 +324,7 @@ describe("Buzzer Activity submission API", () => {
     const roundPath = "/current/rounds/" + test.roundId + "/submissions";
     const cases = [
       { code: "INVALID_ANSWER", answers: [{ questionNumber: "1", answer: "   " }] },
-      { code: "INVALID_ANSWER", answers: [{ questionNumber: "1", answer: "x".repeat(2_001) }] },
+      { code: "INVALID_ANSWER", answers: [{ questionNumber: "1", answer: "😀".repeat(2_001) }] },
       { code: "INVALID_ACTIVITY_REQUEST", answers: [{ questionNumber: "1", answer: "a" }, { questionNumber: "1", answer: "b" }] },
     ];
     for (const [index, item] of cases.entries()) {
@@ -289,7 +354,7 @@ describe("Buzzer Activity submission API", () => {
         operationId: "valid-boundaries",
         answers: [
           { questionNumber: "1", answer: "a" },
-          { questionNumber: "2", answer: "x".repeat(2_000) },
+          { questionNumber: "2", answer: ` \n${"😀".repeat(2_000)}\n ` },
           { questionNumber: "3", answer: "第一行\n第二行" },
         ],
       }),
@@ -363,4 +428,4 @@ type TeacherViewEnvelope = {
   };
 };
 
-type StudentViewEnvelope = { role: "student"; activity: null | Record<string, unknown> };
+type StudentViewEnvelope = StudentBuzzerActivityView;

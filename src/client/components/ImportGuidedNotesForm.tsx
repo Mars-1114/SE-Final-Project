@@ -34,7 +34,7 @@ export default function ImportGuidedNotesForm({ busy, errors = [], message, onVa
       <p className="text-sm leading-6 text-[#6c796f]">文件需允許知道連結的人檢視。系統會搜尋所有工作表中的題目與填答區標記。</p>
       {message ? <p role="alert" className="rounded-xl bg-[#fff2ec] px-4 py-3 text-sm text-[#8c452b]">{message}</p> : null}
       {errors.length > 0 ? (
-        <div aria-label="格式錯誤清單" className="max-h-52 overflow-y-auto overscroll-contain rounded-xl border border-[#efcbbd] bg-[#fffaf7] p-3" tabIndex={0}>
+        <div aria-label="格式錯誤清單" className="max-h-52 overflow-y-auto overscroll-auto rounded-xl border border-[#efcbbd] bg-[#fffaf7] p-3" tabIndex={0}>
           <ul className="space-y-3">
             {errors.map((error, index) => (
               <li key={`${error.worksheetTitle}-${error.cellAddress}-${index}`} className="text-sm leading-6 text-[#633f32]">

@@ -36,6 +36,16 @@ describe("activity ranking", () => {
     expect(currentWinner(ranked)?.id).toBe("winner");
   });
 
+  it("preserves monotonic receipt order within one wall-clock millisecond after reload", () => {
+    const receivedAt = "2026-11-20T00:00:00.000Z";
+    const ranked = rankSubmissions([
+      submission({ id: "later-monotonic", groupCode: "G01", receivedAt, receiveOrder: 42 }),
+      submission({ id: "earlier-monotonic", groupCode: "G02", receivedAt, receiveOrder: 41 }),
+      submission({ id: "legacy-exact-tie", groupCode: "G00", receivedAt }),
+    ]);
+    expect(ranked.map((item) => item.id)).toEqual(["legacy-exact-tie", "earlier-monotonic", "later-monotonic"]);
+  });
+
   it("counts only current successful winners for a group's next immutable snapshot", () => {
     const activity = makeActivityFixture(makeGuidedNotesFixture(2));
     const round = {

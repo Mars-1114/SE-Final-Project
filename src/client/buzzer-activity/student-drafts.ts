@@ -5,6 +5,17 @@ export interface StudentDraftRecord {
   answersByQuestion: Record<string, string>;
 }
 
+export interface StudentAnswerSelectionRecord {
+  pageId: string;
+  activityId: string;
+  roundId: string;
+  questionNumber: string;
+  selectionStart: number;
+  selectionEnd: number;
+  selectionDirection: "forward" | "backward" | "none";
+  wasFocused: boolean;
+}
+
 const DRAFT_PREFIX = "buzzer-activity-draft:";
 
 export function saveStudentDraft(draft: StudentDraftRecord, storage: Storage = window.sessionStorage): void {
@@ -36,7 +47,40 @@ export function loadStudentDraft(
 }
 
 export function clearStudentDraft(pageId: string, activityId: string, roundId: string, storage: Storage = window.sessionStorage): void {
-  try { storage.removeItem(draftKey(pageId, activityId, roundId)); }
+  try {
+    const key = draftKey(pageId, activityId, roundId);
+    storage.removeItem(key);
+    storage.removeItem(selectionKey(key));
+  }
+  catch { /* Storage may be disabled by browser policy. */ }
+}
+
+export function saveStudentAnswerSelection(selection: StudentAnswerSelectionRecord, storage: Storage = window.sessionStorage): void {
+  if (!isStudentAnswerSelectionRecord(selection)) return;
+  try {
+    storage.setItem(selectionKey(draftKey(selection.pageId, selection.activityId, selection.roundId)), JSON.stringify(selection));
+  } catch {
+    // Selection restoration is best-effort and never moves to server storage.
+  }
+}
+
+export function loadStudentAnswerSelection(
+  pageId: string,
+  activityId: string,
+  roundId: string,
+  storage: Storage = window.sessionStorage,
+): StudentAnswerSelectionRecord | null {
+  try {
+    const value: unknown = JSON.parse(storage.getItem(selectionKey(draftKey(pageId, activityId, roundId))) ?? "null");
+    if (!isStudentAnswerSelectionRecord(value) || value.pageId !== pageId || value.activityId !== activityId || value.roundId !== roundId) return null;
+    return value;
+  } catch {
+    return null;
+  }
+}
+
+export function clearStudentAnswerSelection(pageId: string, activityId: string, roundId: string, storage: Storage = window.sessionStorage): void {
+  try { storage.removeItem(selectionKey(draftKey(pageId, activityId, roundId))); }
   catch { /* Storage may be disabled by browser policy. */ }
 }
 
@@ -50,6 +94,22 @@ export function clearAllStudentDrafts(storage: Storage = window.sessionStorage):
 
 function draftKey(pageId: string, activityId: string, roundId: string): string {
   return `${DRAFT_PREFIX}${encodeURIComponent(pageId)}:${encodeURIComponent(activityId)}:${encodeURIComponent(roundId)}`;
+}
+
+function selectionKey(key: string): string {
+  return `${key}:selection`;
+}
+
+function isStudentAnswerSelectionRecord(value: unknown): value is StudentAnswerSelectionRecord {
+  return isRecord(value) &&
+    typeof value.pageId === "string" && value.pageId.length > 0 &&
+    typeof value.activityId === "string" && value.activityId.length > 0 &&
+    typeof value.roundId === "string" && value.roundId.length > 0 &&
+    typeof value.questionNumber === "string" && /^[1-9][0-9]*$/.test(value.questionNumber) &&
+    Number.isSafeInteger(value.selectionStart) && (value.selectionStart as number) >= 0 &&
+    Number.isSafeInteger(value.selectionEnd) && (value.selectionEnd as number) >= (value.selectionStart as number) &&
+    (value.selectionDirection === "forward" || value.selectionDirection === "backward" || value.selectionDirection === "none") &&
+    typeof value.wasFocused === "boolean";
 }
 
 function clearMatchingDrafts(storage: Storage, matches: (key: string) => boolean): void {

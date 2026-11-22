@@ -77,7 +77,7 @@ export class ActivityClock {
     const projectionFloorMs = Math.max(0, segment.savedRemainingMs - CHECKPOINT_ADVANCE_LIMIT_MS);
     const elapsed = Math.max(0, now - segment.segmentStartedAt);
     const overdue = now - segment.lastCommitAt >= CHECKPOINT_ADVANCE_LIMIT_MS;
-    if (overdue && segment.heldRemainingMs === null) segment.heldRemainingMs = projectionFloorMs;
+    if (overdue && projectionFloorMs > 0 && segment.heldRemainingMs === null) segment.heldRemainingMs = projectionFloorMs;
     const remainingTimeMs = segment.heldRemainingMs ?? Math.max(projectionFloorMs, segment.savedRemainingMs - elapsed);
     return {
       remainingTimeMs: Math.max(0, Math.floor(remainingTimeMs)),
@@ -101,7 +101,7 @@ export class ActivityClock {
       remainingTimeMs: Math.max(0, Math.floor(segment.heldRemainingMs ?? remaining)),
       projectionFloorMs,
       projectedAt: this.nowWall() - Math.max(0, this.nowMonotonic() - receivedAt),
-      storageBlocked: segment.heldRemainingMs !== null || overdue,
+      storageBlocked: segment.heldRemainingMs !== null || (overdue && projectionFloorMs > 0),
     };
   }
 
@@ -136,7 +136,12 @@ export class ActivityClock {
     const segment = this.segments.get(roundId);
     if (!segment) return;
     const now = this.nowMonotonic();
-    const bounded = Math.max(0, Math.min(segment.savedRemainingMs, Math.floor(remainingMs)));
+    const committedSample = Math.max(0, Math.min(segment.savedRemainingMs, Math.floor(remainingMs)));
+    // A checkpoint can finish seconds after it sampled the clock. Keep the
+    // progress already shown to clients; the persisted sample may be at most
+    // five seconds ahead and is therefore still within the recovery bound.
+    const currentRemaining = this.snapshot(roundId)?.remainingTimeMs ?? committedSample;
+    const bounded = Math.min(committedSample, currentRemaining);
     segment.savedRemainingMs = bounded;
     segment.segmentStartedAt = now;
     segment.lastCommitAt = now;
@@ -148,8 +153,9 @@ export class ActivityClock {
     const segment = this.segments.get(roundId);
     if (!segment) return;
     segment.lastAttemptAt = this.nowMonotonic();
-    if (this.nowMonotonic() - segment.lastCommitAt >= CHECKPOINT_ADVANCE_LIMIT_MS) {
-      segment.heldRemainingMs = Math.max(0, segment.savedRemainingMs - CHECKPOINT_ADVANCE_LIMIT_MS);
+    const floor = Math.max(0, segment.savedRemainingMs - CHECKPOINT_ADVANCE_LIMIT_MS);
+    if (floor > 0 && this.nowMonotonic() - segment.lastCommitAt >= CHECKPOINT_ADVANCE_LIMIT_MS) {
+      segment.heldRemainingMs = floor;
     }
   }
 

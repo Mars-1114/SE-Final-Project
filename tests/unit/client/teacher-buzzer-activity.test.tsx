@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { buzzerActivityApi } from "../../../src/client/api/buzzer-activity-api.js";
 import TeacherBuzzerActivity from "../../../src/client/components/TeacherBuzzerActivity.js";
@@ -48,6 +48,20 @@ function activity(phase: TeacherActivityRecordDto["phase"] = "preparing"): Teach
 afterEach(() => vi.restoreAllMocks());
 
 describe("teacher buzzer activity controls", () => {
+  it.each([
+    ["preparing", "準備階段控制", "開始搶答"],
+    ["rushing", "本輪控制", "暫停"],
+    ["paused", "本輪控制", "繼續搶答"],
+    ["round-ended", null, "返回準備階段"],
+  ] as const)("keeps the %s primary action outside long-content scroll regions", (phase, controlLabel, actionLabel) => {
+    render(<TeacherBuzzerActivity activity={activity(phase)} pageId={pageId} recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
+    const action = screen.getByRole("button", { name: actionLabel });
+    expect(action.closest(".overflow-y-auto")).toBeNull();
+    expect(screen.getByRole("region", { name: "題目導覽" })).toHaveAttribute("tabindex", "0");
+    expect(screen.getByRole("region", { name: "題目內容與答案明細" })).toHaveAttribute("tabindex", "0");
+    if (controlLabel) expect(screen.getByRole("region", { name: controlLabel })).toContainElement(action);
+  });
+
   it("selects unused questions and validates integer duration before start", async () => {
     const user = userEvent.setup();
     const startRound = vi.spyOn(buzzerActivityApi, "startRound").mockResolvedValue({ role: "teacher", activity: activity("rushing") });
@@ -78,14 +92,35 @@ describe("teacher buzzer activity controls", () => {
     expect(refresh).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves the duration draft, selection and focus while a same-phase view recovers", () => {
+    const props = { pageId, recovering: false, refreshMessage: null, onRefresh: vi.fn() };
+    const { rerender } = render(<TeacherBuzzerActivity activity={activity()} {...props} />);
+    const duration = screen.getByLabelText("搶答時間（分鐘）");
+    const question = screen.getByRole("checkbox", { name: "選擇第 1 題" });
+    fireEvent.change(duration, { target: { value: "12" } });
+    fireEvent.click(question);
+    duration.focus();
+
+    rerender(<TeacherBuzzerActivity activity={activity().revision === "revision-1" ? { ...activity(), revision: "revision-2" } : activity()} {...props} recovering refreshMessage="正在重新取得搶答狀態，請稍候。" />);
+    const refreshedDuration = screen.getByLabelText("搶答時間（分鐘）");
+    expect(refreshedDuration).toHaveValue(12);
+    expect(refreshedDuration).toHaveFocus();
+    expect(screen.getByRole("checkbox", { name: "選擇第 1 題" })).toBeChecked();
+    expect(screen.getByRole("button", { name: "開始搶答" })).toBeDisabled();
+
+    rerender(<TeacherBuzzerActivity activity={{ ...activity(), revision: "revision-3" }} {...props} recovering={false} />);
+    expect(screen.getByLabelText("搶答時間（分鐘）")).toHaveValue(12);
+    expect(screen.getByRole("checkbox", { name: "選擇第 1 題" })).toBeChecked();
+  });
+
   it("shows live counts, per-question details, rank order and a return action", async () => {
     const user = userEvent.setup();
     const returnAnswer = vi.spyOn(buzzerActivityApi, "returnAnswer").mockResolvedValue({ role: "teacher", activity: activity("rushing") });
     const refresh = vi.fn();
     render(<TeacherBuzzerActivity activity={activity("rushing")} pageId={pageId} recovering={false} refreshMessage={null} onRefresh={refresh} />);
-    expect(screen.getByText("目前提交組別 2 組")).toBeInTheDocument();
-    expect(screen.getByText("第 1 順位 · G01 · 已提交")).toBeInTheDocument();
-    expect(screen.getByText("第 2 順位 · G02 · 已提交")).toBeInTheDocument();
+    expect(screen.getByText(/目前提交組別 2 組/)).toBeInTheDocument();
+    expect(screen.getByText(/第 1 順位 · G01 · 已提交/)).toBeInTheDocument();
+    expect(screen.getByText(/第 2 順位 · G02 · 已提交/)).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "退回答案" })[0]!);
     await waitFor(() => expect(returnAnswer).toHaveBeenCalledWith(pageId, {
       activityId: "activity-1",
@@ -101,7 +136,7 @@ describe("teacher buzzer activity controls", () => {
     const user = userEvent.setup();
     const returnAnswer = vi.spyOn(buzzerActivityApi, "returnAnswer").mockResolvedValue({ role: "teacher", activity: activity("finished") });
     render(<TeacherBuzzerActivity activity={activity("round-ended")} pageId={pageId} recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
-    expect(screen.getByText("整體作答率 100%（2/2）")).toBeInTheDocument();
+    expect(screen.getByText(/整體作答率 100%（2\/2）/)).toBeInTheDocument();
     expect(screen.getByText(/成功答案（G01）/)).toBeInTheDocument();
     await user.click(screen.getAllByRole("button", { name: "退回答案" })[0]!);
     await waitFor(() => expect(returnAnswer).toHaveBeenCalled());

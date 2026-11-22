@@ -50,6 +50,7 @@ export interface GroupSubmission {
   answerText: string | null;
   receivedAt: string;
   receiveSequence: number;
+  receiveOrder?: number;
   remainingTimeAtReceiveMs: number;
   successfulCountSnapshot: number;
   status: BuzzerSubmissionStatus;
@@ -63,6 +64,7 @@ export interface BatchOperation {
   roundId: string;
   receivedAt: string;
   receiveSequence: number;
+  receiveOrder?: number;
   remainingTimeAtReceiveMs: number;
   requestFingerprint: string;
   questionNumbers: string[];
@@ -229,6 +231,7 @@ function isSubmission(value: unknown): value is GroupSubmission {
     typeof value.roundId === "string" && typeof value.questionNumber === "string" &&
     typeof value.groupCode === "string" && (value.answerText === null || typeof value.answerText === "string") &&
     typeof value.receivedAt === "string" && typeof value.receiveSequence === "number" && Number.isInteger(value.receiveSequence) &&
+    (value.receiveOrder === undefined || (typeof value.receiveOrder === "number" && Number.isInteger(value.receiveOrder) && value.receiveOrder >= 0)) &&
     typeof value.remainingTimeAtReceiveMs === "number" && typeof value.successfulCountSnapshot === "number" &&
     Number.isInteger(value.remainingTimeAtReceiveMs) && Number.isInteger(value.successfulCountSnapshot) &&
     isTimestamp(value.receivedAt) && value.remainingTimeAtReceiveMs >= 0 && value.successfulCountSnapshot >= 0 &&
@@ -244,6 +247,7 @@ function isOperation(value: unknown): value is BatchOperation {
   return isRecord(value) && typeof value.operationId === "string" && typeof value.groupCode === "string" &&
     typeof value.roundId === "string" && typeof value.receivedAt === "string" &&
     typeof value.receiveSequence === "number" && Number.isInteger(value.receiveSequence) &&
+    (value.receiveOrder === undefined || (typeof value.receiveOrder === "number" && Number.isInteger(value.receiveOrder) && value.receiveOrder >= 0)) &&
     typeof value.remainingTimeAtReceiveMs === "number" && Number.isInteger(value.remainingTimeAtReceiveMs) &&
     isTimestamp(value.receivedAt) && value.remainingTimeAtReceiveMs >= 0 &&
     typeof value.requestFingerprint === "string" && value.requestFingerprint.length > 0 &&

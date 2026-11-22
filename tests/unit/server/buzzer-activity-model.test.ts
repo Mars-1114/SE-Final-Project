@@ -48,4 +48,36 @@ describe("buzzer activity model", () => {
     expect(() => createRound(activity, [], 1, 200)).toThrow(BuzzerActivityModelError);
     expect(activity.phase).toBe("preparing");
   });
+
+  it("keeps submissions without the new receive-order field readable", () => {
+    const started = createRound(createBuzzerActivity(makeGuidedNotesFixture(1), 100), ["1"], 1, 200);
+    const legacy = {
+      id: "legacy-submission",
+      operationId: "legacy-operation",
+      roundId: started.round.id,
+      questionNumber: "1",
+      groupCode: "G01",
+      answerText: "舊答案",
+      receivedAt: new Date(201).toISOString(),
+      receiveSequence: 1,
+      remainingTimeAtReceiveMs: 59_999,
+      successfulCountSnapshot: 0,
+      status: "submitted" as const,
+      recalledAt: null,
+      returnedAt: null,
+    };
+    const activityWithLegacy = {
+      ...started.activity,
+      rounds: [{ ...started.round, submissions: [legacy] }],
+    };
+    expect(isBuzzerActivityRecord(activityWithLegacy)).toBe(true);
+    expect(isBuzzerActivityRecord({
+      ...activityWithLegacy,
+      rounds: [{ ...started.round, submissions: [{ ...legacy, receiveOrder: 1 }] }],
+    })).toBe(true);
+    expect(isBuzzerActivityRecord({
+      ...activityWithLegacy,
+      rounds: [{ ...started.round, submissions: [{ ...legacy, receiveOrder: -1 }] }],
+    })).toBe(false);
+  });
 });

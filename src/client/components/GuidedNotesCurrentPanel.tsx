@@ -48,7 +48,7 @@ export default function GuidedNotesCurrentPanel({ state, busy, message, onRename
           </div>
         </div>
         {message ? <p role="alert" className="mt-3 rounded-lg bg-[#fff2ec] px-3 py-2 text-sm text-[#8c452b]">{message}</p> : null}
-        <div aria-label="題目清單" className="mt-4 min-h-0 flex-1 overflow-y-auto overscroll-contain rounded-xl border border-[#edf0eb] p-2" tabIndex={0}>
+      <div aria-label="題目清單" className="mt-4 min-h-0 flex-1 overflow-y-auto overscroll-auto rounded-xl border border-[#edf0eb] p-2" tabIndex={0}>
           <ol className="space-y-2">
             {note.questions.map((question) => (
               <li key={question.number} className="rounded-lg bg-[#f8faf6] px-3 py-3 text-sm leading-6">

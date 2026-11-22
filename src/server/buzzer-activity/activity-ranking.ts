@@ -7,10 +7,15 @@ export function rankSubmissions(submissions: readonly GroupSubmission[]): GroupS
 }
 
 export function compareSubmissions(left: GroupSubmission, right: GroupSubmission): number {
-  return left.successfulCountSnapshot - right.successfulCountSnapshot ||
-    left.receivedAt.localeCompare(right.receivedAt) ||
-    compareText(left.groupCode, right.groupCode) ||
-    left.receiveSequence - right.receiveSequence;
+  const receiveTime = left.receivedAt.localeCompare(right.receivedAt);
+  if (left.successfulCountSnapshot !== right.successfulCountSnapshot) {
+    return left.successfulCountSnapshot - right.successfulCountSnapshot;
+  }
+  if (receiveTime !== 0) return receiveTime;
+  if (left.receiveOrder === undefined && right.receiveOrder !== undefined) return -1;
+  if (left.receiveOrder !== undefined && right.receiveOrder === undefined) return 1;
+  if (left.receiveOrder !== undefined && right.receiveOrder !== undefined && left.receiveOrder !== right.receiveOrder) return left.receiveOrder - right.receiveOrder;
+  return compareText(left.groupCode, right.groupCode) || left.receiveSequence - right.receiveSequence;
 }
 
 export function currentWinner(submissions: readonly GroupSubmission[]): GroupSubmission | null {

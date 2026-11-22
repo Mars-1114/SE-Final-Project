@@ -134,8 +134,11 @@ describe("TC-15 viewport content region", () => {
     expect(await screen.findByText(heading)).toBeInTheDocument();
     const region = screen.getByRole("region", { name: REGION_NAME });
     expectFocusableRegion(region);
+    expect(region.firstElementChild).toHaveClass("h-full", "min-h-0");
+    expect(region.firstElementChild).toHaveClass("grid-rows-[minmax(0,1fr)]");
+    expect(region.querySelector("section.h-full.min-h-0")).toBeInTheDocument();
     expect(screen.getByText(detail)).toBeInTheDocument();
-    expect(screen.getByText("一起學習")).toBeInTheDocument();
+    expect(screen.getByText("課堂入口")).toBeInTheDocument();
   });
 });
 

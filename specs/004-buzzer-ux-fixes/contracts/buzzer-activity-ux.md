@@ -6,7 +6,7 @@ This document extends the existing [003 Buzzer Activity API Contract](../../003-
 
 Continue using the authenticated GET /api/buzzer-activity/current and the existing 001 page-bound session rules.
 
-For rushing and paused phases, preserve the existing fields and expose only the authenticated group's own submitted-answer projection. Use the existing draft for editable questions. Successful submission receipts remain answer-free; the client retains the submitted text temporarily until the authorized view confirms the stored value.
+For rushing and paused phases, preserve the existing fields and expose only the authenticated group's own submitted-answer projection. Use the existing draft for editable questions. Successful submission receipts remain answer-free; the client retains the server-normalized submitted text temporarily until the authorized view confirms the stored value. Rushing and paused views expose no other group's answer, including an answer that is currently first-ranked.
 
 For round-ended and finished phases, each result question continues to include the public winner field and adds:
 
@@ -35,7 +35,7 @@ Example result question shape:
 
 ## Submission and recall display
 
-- Validate and trim answers using the existing 003 rules. A valid accepted receipt can lock the locally retained submitted text while the current-view GET is pending. Prefer the exact server answer when that view arrives.
+- Validate and trim answers using the existing 003 rules. For each question confirmed by a successful receipt, display the submitted value with leading/trailing whitespace removed and internal line breaks preserved. Show the submitted/read-only state within one second of receipt arrival even if the current-view GET is pending. Use the exact server answer when that view arrives.
 - A rejected or uncertain submission remains an editable draft and is not shown as accepted.
 - After successful recall, restore the recalled answer to the editable draft. The refreshed ownAnswer status determines whether the field is editable.
 - After teacher return, keep the saved answer visible and read-only, with the existing Traditional Chinese returned status and no resubmit action.
@@ -47,7 +47,7 @@ Example result question shape:
 - Do not reload or navigate the page for status, countdown, submission, reconnect, or phase updates.
 - While a question remains editable, update the same keyed input in place. Preserve unsent text, focus, caret/selection, page scroll, and internal region scroll.
 - On a transition to round results caused by countdown expiry or teacher early end, if focus was in an answer textarea, move it to the result heading in the same page. The heading must be programmatically focusable. Otherwise retain the existing focus behavior.
-- Preserve the Traditional Chinese refresh/reconnect status and existing rule that mutations remain disabled until a fresh authorized snapshot applies.
+- Keep the last authorized view and display the Traditional Chinese refresh/reconnect status on failure, timeout, and reconnect. Keep single-question submit, batch submit, and recall disabled until a fresh authorized snapshot applies. Then restore only the actions allowed by the new phase and question state.
 
 ## Teacher activity workspace
 

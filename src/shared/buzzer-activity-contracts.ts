@@ -133,6 +133,7 @@ export interface StudentLiveQuestionDto extends ActivityQuestionDto {
 
 export interface StudentResultQuestionDto extends ActivityQuestionDto {
   winner: BuzzerWinnerDto | null;
+  ownAnswer: StudentOwnAnswerDto | null;
 }
 
 export type StudentBuzzerActivityView =

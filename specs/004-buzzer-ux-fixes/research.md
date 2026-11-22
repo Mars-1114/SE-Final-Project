@@ -12,7 +12,7 @@ This research uses the existing 003 implementation and plan as the starting poin
 
 ## Decision 2: Use persisted submissions for submitted-answer display
 
-**Decision**: Treat the existing encrypted GroupSubmission as authoritative. While a question is submitted or returned, display the answer from the authenticated group's ownAnswer view. Continue to use the page-local draft for editable and recalled questions. Keep successful receipt text local only until the next authorized view confirms the saved value; rejected or uncertain operations keep their text editable.
+**Decision**: Treat the existing encrypted GroupSubmission as authoritative. While a question is submitted or returned, display the answer from the authenticated group's ownAnswer view. Continue to use the page-local draft for editable and recalled questions. After a successful receipt, show the submitted value with the existing server trim rules until the next authorized view supplies the saved text. Rejected or uncertain operations keep their text editable.
 
 **Rationale**: The rushing/paused student DTO already includes the authenticated group's ownAnswer, while StudentBuzzerActivity currently renders its textarea from drafts alone. Its submit handler deletes accepted drafts after a receipt that intentionally contains no answer text, which can leave the locked field blank. The group-scoped GET survives same-session refresh and provides the server-normalized text.
 

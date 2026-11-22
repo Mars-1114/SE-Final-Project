@@ -190,7 +190,7 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
   const deleteCurrent = (noteId: string, revision: string) => mutate(() => guidedNotesApi.deleteCurrent(pageId, { expectedNoteId: noteId, expectedRevision: revision }));
 
   return (
-    <section className="flex min-h-0 flex-col gap-4 rounded-[28px] border border-[#e3e8e0] bg-white p-4 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:gap-5 sm:p-6">
+    <section className="flex h-full min-h-0 flex-col gap-4 rounded-[28px] border border-[#e3e8e0] bg-white p-4 shadow-[0_18px_55px_rgba(39,59,48,0.08)] sm:gap-5 sm:p-6">
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-[#edf0eb] pb-4">
         <div>
           <p className="text-xs font-bold tracking-[0.16em] text-[#6b806f]">教師工作區</p>
@@ -198,8 +198,8 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
         </div>
         <span className="rounded-full bg-[#edf4ed] px-3 py-2 text-xs font-bold text-[#44624e]">老師 {identity.name}</span>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1fr)] gap-4 lg:grid-cols-[minmax(17rem,0.85fr)_minmax(0,1.15fr)] lg:grid-rows-1">
-        <section aria-labelledby="import-guided-notes-title" className="min-h-0 overflow-y-auto overscroll-contain rounded-2xl bg-[#fbfcfa] p-4 sm:p-5" tabIndex={0}>
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.55fr)_minmax(0,0.55fr)_minmax(0,2.4fr)] gap-3 xl:grid-cols-[minmax(14rem,0.78fr)_minmax(16rem,1fr)_minmax(22rem,1.55fr)] xl:grid-rows-1 xl:gap-4">
+        <section aria-labelledby="import-guided-notes-title" className="min-h-0 overflow-y-auto overscroll-auto rounded-2xl bg-[#fbfcfa] p-4 sm:p-5" tabIndex={0}>
           <h2 id="import-guided-notes-title" className="mb-4 text-lg font-bold text-[#315c4b]">{state?.currentNote ? "匯入或重新匯入" : "匯入學習單"}</h2>
           {loadError ? <p role="alert" className="mb-4 rounded-xl bg-[#fff2ec] px-4 py-3 text-sm text-[#8c452b]">{loadError}</p> : null}
           {preview ? (
@@ -213,29 +213,27 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
           )}
           {success ? <p role="status" className="mt-4 rounded-xl bg-[#edf4ed] px-4 py-3 text-sm font-semibold text-[#315c4b]">{success}</p> : null}
         </section>
-        <div className="flex min-h-0 flex-col gap-4">
-          <div className="min-h-0 flex-1">
-            {state ? (
-              <GuidedNotesCurrentPanel
-                key={state.revision}
-                state={state}
-                busy={busy}
-                message={managementMessage}
-                onRename={(id, revision, name) => { void rename(id, revision, name); }}
-                onDeleteQuestions={(id, revision, numbers) => { void deleteQuestions(id, revision, numbers); }}
-                onDeleteCurrent={(id, revision) => { void deleteCurrent(id, revision); }}
-              />
-            ) : <p role="status" className="rounded-2xl bg-[#f7f8f5] p-5 text-sm text-[#65736b]">{loading ? "正在載入目前教材…" : "目前教材尚未載入。"}</p>}
-          </div>
-          <div className="min-h-0 flex-1">
-            <TeacherBuzzerActivity
-              activity={activityView?.role === "teacher" ? activityView.activity : null}
-              pageId={pageId}
-              recovering={activityRecovering}
-              refreshMessage={activityMessage}
-              onRefresh={onActivityRefresh}
+        <div className="flex min-h-0">
+          {state ? (
+            <GuidedNotesCurrentPanel
+              key={state.revision}
+              state={state}
+              busy={busy}
+              message={managementMessage}
+              onRename={(id, revision, name) => { void rename(id, revision, name); }}
+              onDeleteQuestions={(id, revision, numbers) => { void deleteQuestions(id, revision, numbers); }}
+              onDeleteCurrent={(id, revision) => { void deleteCurrent(id, revision); }}
             />
-          </div>
+          ) : <p role="status" className="min-h-0 flex-1 overflow-y-auto rounded-2xl bg-[#f7f8f5] p-5 text-sm text-[#65736b]">{loading ? "正在載入目前教材…" : "目前教材尚未載入。"}</p>}
+        </div>
+        <div className="flex min-h-0">
+          <TeacherBuzzerActivity
+            activity={activityView?.role === "teacher" ? activityView.activity : null}
+            pageId={pageId}
+            recovering={activityRecovering}
+            refreshMessage={activityMessage}
+            onRefresh={onActivityRefresh}
+          />
         </div>
       </div>
     </section>

@@ -41,4 +41,36 @@ describe("ActivityOperationCoordinator", () => {
     await Promise.all(jobs);
     expect(execution).toEqual(["early", "pause", "later"]);
   });
+
+  it("waits for a cutoff-tick admission that reaches the queue after expiry", async () => {
+    const coordinator = new ActivityOperationCoordinator();
+    const execution: string[] = [];
+    const cutoff = 10_000;
+    const studentAdmission = coordinator.reserve(cutoff, "G01");
+    const expiryAdmission = coordinator.reserve(cutoff);
+    const expiry = coordinator.enqueue("expiry", "", expiryAdmission, async () => { execution.push("expiry"); });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(execution).toEqual([]);
+
+    const student = coordinator.enqueue("student-batch", "G01", studentAdmission, async () => { execution.push("student"); });
+    await Promise.all([student, expiry]);
+    expect(execution).toEqual(["student", "expiry"]);
+  });
+
+  it("applies a same-time teacher control before a batch even when it is enqueued later", async () => {
+    const coordinator = new ActivityOperationCoordinator();
+    const execution: string[] = [];
+    const receivedAt = 20_000;
+    const batchAdmission = coordinator.reserve(receivedAt, "G02");
+    const teacherAdmission = coordinator.reserve(receivedAt);
+    const batch = coordinator.enqueue("student-batch", "G02", batchAdmission, async () => { execution.push("student"); });
+
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    expect(execution).toEqual([]);
+
+    const teacher = coordinator.enqueue("teacher-control", "", teacherAdmission, async () => { execution.push("teacher"); });
+    await Promise.all([batch, teacher]);
+    expect(execution).toEqual(["teacher", "student"]);
+  });
 });

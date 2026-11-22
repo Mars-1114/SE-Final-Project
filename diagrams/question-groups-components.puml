@@ -1,0 +1,43 @@
+@startuml
+title 006 題組支援 - Component Diagram
+left to right direction
+actor Teacher
+actor Student
+component "教師學習單管理與搶答準備" as TeacherUI
+component "學習單題目辨識" as Import
+component "題組與單題關係" as Grouping
+component "題組選取與整組刪除" as Management
+component "搶答活動" as Activity
+component "學生作答介面" as StudentUI
+component "題組／單題批次驗證與回執" as Submission
+database "目前學習單\n題目、題組與填答區" as Notes
+database "活動題目與逐題答案結果" as Results
+
+Teacher --> TeacherUI : 匯入、選取、刪除
+TeacherUI --> Import : 驗證學習單標記
+Import --> Grouping : 題組號、題號及填答區
+Grouping --> Notes : 保存混合題目與成員關係
+TeacherUI --> Management : 管理題組或單題
+Management --> Notes : 整組選取／整組刪除
+TeacherUI --> Activity : 開始含完整題組的搶答輪
+Activity --> Results : 保存輪次題目
+Student --> StudentUI : 填寫答案
+StudentUI --> Submission : 一次送出已填單位
+Submission --> Activity : 驗證輪次與組內全部答案
+Activity --> Results : 同次保存逐題答案
+Activity --> StudentUI : 顯示逐題接受或拒絕結果
+
+note bottom of Grouping
+Group membership comes from the group number,
+not worksheet position or adjacency.
+Single questions remain independent.
+end note
+
+note bottom of Submission
+Accept or reject every member of each attempted group together.
+Other valid groups and single questions in the same batch may succeed.
+Recall and resubmit groups as a unit; one teacher-returned member locks
+that team's group recall and resubmission.
+Keep each answer and result associated with its own question.
+end note
+@enduml

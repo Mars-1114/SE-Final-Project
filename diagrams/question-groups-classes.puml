@@ -1,0 +1,65 @@
+@startuml
+title 006 題組支援 - Class Diagram
+
+class GuidedNotes {
+  noteId
+  sourceReference
+}
+
+class Question {
+  questionNumber
+  text
+  answerArea
+  groupNumber
+}
+
+class QuestionGroup {
+  groupNumber
+}
+
+class Round {
+  roundId
+  status
+}
+
+class BatchOperation {
+  operationId
+  receivedAt
+  requestFingerprint
+}
+
+class QuestionSubmission {
+  questionNumber
+  groupCode
+  answerText
+  receivedAt
+  resultStatus
+}
+
+class StudentGroup {
+  groupCode
+}
+
+GuidedNotes "1" *-- "1..*" Question : contains
+QuestionGroup "0..1" o-- "2..*" Question : groups
+QuestionGroup "1" -- "0..*" QuestionSubmission : member submissions
+Round "1" o-- "1..*" Question : includes
+StudentGroup "1" -- "0..*" QuestionSubmission : submits
+Round "1" -- "0..*" QuestionSubmission : receives
+BatchOperation "1" -- "0..*" QuestionSubmission : records
+Question "1" -- "0..*" QuestionSubmission : answered for
+
+note right of QuestionGroup
+Every member has a distinct question number.
+A group is selected and deleted as a unit.
+end note
+
+note right of BatchOperation
+Each attempted group is accepted or rejected as a unit.
+Other valid groups and single questions may succeed in the same batch.
+Each accepted answer remains question-specific.
+Recall and resubmit the full group together.
+If the teacher returned any member, that team cannot
+recall or resubmit the group.
+end note
+@enduml

@@ -7,6 +7,8 @@ import {
   GuidedNotesStorageError,
   type CurrentGuidedNotesRecord,
 } from "../../../src/server/guided-notes/encrypted-guided-notes-store.js";
+import { makeActivityFixture, makeClassroomAggregate, makeRoundFixture } from "./buzzer-activity-fixtures.js";
+import type { BuzzerActivityRecord } from "../../../src/server/buzzer-activity/activity-model.js";
 
 let temporaryDirectory = "";
 let filePath = "";
@@ -34,6 +36,27 @@ function makeRecord(id = "note-1", text = "合成題目"): CurrentGuidedNotesRec
 type StoreOptions = NonNullable<ConstructorParameters<typeof EncryptedGuidedNotesStore>[0]>;
 function makeStore(options: Pick<StoreOptions, "encodedKey" | "fileOperations"> = {}) {
   return new EncryptedGuidedNotesStore({ filePath, encodedKey: options.encodedKey ?? key, fileOperations: options.fileOperations });
+}
+
+async function writeLegacyEnvelope(payload: unknown, formatVersion: 1 | 2): Promise<void> {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
+  const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
+  await writeFile(filePath, JSON.stringify({
+    formatVersion,
+    iv: iv.toString("base64"),
+    authTag: cipher.getAuthTag().toString("base64"),
+    ciphertext: ciphertext.toString("base64"),
+  }));
+}
+
+function makeVersion2Payload(note: CurrentGuidedNotesRecord, activities: ReturnType<typeof makeActivityFixture>[]): unknown {
+  const { formatVersion: _formatVersion, pendingExports: _pendingExports, ...aggregate } = makeClassroomAggregate(note);
+  return {
+    ...aggregate,
+    formatVersion: 2,
+    activities: activities.map(({ sourceSnapshot: _sourceSnapshot, exportState: _exportState, ...activity }) => activity),
+  };
 }
 
 beforeEach(async () => {
@@ -67,23 +90,24 @@ describe("EncryptedGuidedNotesStore", () => {
 
     const aggregate = await store.readAggregate();
     expect(aggregate).toMatchObject({
-      formatVersion: 2,
+      formatVersion: 3,
       guidedNotesState: { revision: "legacy-revision", currentNote: note },
       currentActivityId: null,
       activities: [],
+      pendingExports: [],
     });
     expect(await readFile(filePath)).toEqual(legacyBytes);
 
     await store.saveAggregate({ ...aggregate, classroomRevision: "next-classroom-revision" });
-    expect(JSON.parse(await readFile(filePath, "utf8"))).toMatchObject({ formatVersion: 2 });
+    expect(JSON.parse(await readFile(filePath, "utf8"))).toMatchObject({ formatVersion: 3 });
     expect(await makeStore().readAggregate()).toMatchObject({
-      formatVersion: 2,
+      formatVersion: 3,
       classroomRevision: "next-classroom-revision",
       guidedNotesState: { revision: "legacy-revision", currentNote: note },
     });
   });
 
-  it("keeps the legacy payload untouched when its first version-2 write fails", async () => {
+  it("keeps the legacy payload untouched when its first version-3 write fails", async () => {
     const note = makeRecord();
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
@@ -109,6 +133,107 @@ describe("EncryptedGuidedNotesStore", () => {
     expect(await readFile(filePath)).toEqual(before);
     expect(await makeStore().readState()).toMatchObject({ revision: "legacy-revision", currentNote: note });
     expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+  });
+
+  it("migrates version-2 activities with their rounds and submissions and snapshots matching imported answer locations", async () => {
+    const note = makeRecord();
+    const activity = makeActivityFixture(note);
+    const round = {
+      ...makeRoundFixture(["1"]),
+      status: "ended" as const,
+      endedAt: "2026-11-20T00:01:00.000Z",
+      submissions: [{
+        id: "submission-1",
+        operationId: "submission-operation-1",
+        roundId: "round-synthetic",
+        questionNumber: "1",
+        groupCode: "G01",
+        answerText: "合成答案",
+        receivedAt: "2026-11-20T00:00:30.000Z",
+        receiveSequence: 1,
+        remainingTimeAtReceiveMs: 30_000,
+        successfulCountSnapshot: 0,
+        status: "submitted" as const,
+        recalledAt: null,
+        returnedAt: null,
+      }],
+    };
+    activity.phase = "round-ended";
+    activity.currentRoundId = round.id;
+    activity.usedQuestionNumbers = ["1"];
+    activity.rounds = [round];
+    await writeLegacyEnvelope(makeVersion2Payload(note, [activity]), 2);
+
+    const migrated = await makeStore().readAggregate();
+    expect(migrated).toMatchObject({
+      formatVersion: 3,
+      currentActivityId: activity.id,
+      pendingExports: [],
+      guidedNotesState: { currentNote: note },
+      activities: [{
+        id: activity.id,
+        phase: "round-ended",
+        usedQuestionNumbers: ["1"],
+        sourceSnapshot: {
+          sourceDocumentId: note.sourceDocumentId,
+          guidedNotesId: note.id,
+          complete: true,
+          mappings: [{ questionNumber: "1", worksheetTitle: "另一工作表", cellAddress: "B4", placeholder: "$A1$" }],
+        },
+        rounds: [{ submissions: [{ id: "submission-1", answerText: "合成答案" }] }],
+      }],
+    });
+
+    await makeStore().saveAggregate(migrated);
+    expect(JSON.parse(await readFile(filePath, "utf8"))).toMatchObject({ formatVersion: 3 });
+    await expect(makeStore().readAggregate()).resolves.toMatchObject({
+      currentActivityId: activity.id,
+      activities: [{ rounds: [{ submissions: [{ id: "submission-1" }] }] }],
+    });
+  });
+
+  it("preserves a source-document pending write across restart and same-source activity replacement", async () => {
+    const note = makeRecord();
+    const activity = makeActivityFixture(note);
+    await writeLegacyEnvelope(makeVersion2Payload(note, [activity]), 2);
+    const store = makeStore();
+    const migrated = await store.readAggregate();
+    const pending = {
+      sourceDocumentId: note.sourceDocumentId,
+      operationId: "export-operation-1",
+      activityId: activity.id,
+      expectedRevision: activity.revision,
+      teacherIdentity: "teacher:T001",
+      createdAt: "2026-11-20T00:02:00.000Z",
+      targetValues: [{
+        questionNumber: "1",
+        worksheetTitle: "另一工作表",
+        cellAddress: "B4",
+        preflightValue: "$A1$",
+        desiredValue: "合成答案_G01",
+        isPlaceholder: false,
+      }],
+      summary: { exportedAt: "2026-11-20T00:02:00.000Z", writtenResultCount: 1, placeholderCount: 0, unchangedResultCount: 0 },
+      readBackStatus: "unchecked",
+      writeSettlement: "pending",
+    };
+    await store.saveAggregate({ ...migrated, pendingExports: [pending] } as never);
+
+    const afterRestart = await makeStore().readAggregate();
+    const originalActivity = afterRestart.activities[0] as BuzzerActivityRecord;
+    const replacement = { ...originalActivity, id: "activity-replacement", revision: "replacement-revision" };
+    await makeStore().saveAggregate({
+      ...afterRestart,
+      currentActivityId: replacement.id,
+      activities: [originalActivity, replacement],
+    });
+
+    await expect(makeStore().readAggregate()).resolves.toMatchObject({
+      formatVersion: 3,
+      currentActivityId: "activity-replacement",
+      pendingExports: [pending],
+      activities: [{ id: activity.id }, { id: "activity-replacement" }],
+    });
   });
 
   it("returns an empty state for a missing file and persists an encrypted empty state", async () => {
@@ -203,11 +328,11 @@ describe("EncryptedGuidedNotesStore", () => {
     await store.save(original);
     const before = await readFile(filePath);
     const failingStore = makeStore({
-      fileOperations: { rename: vi.fn(async () => { throw new Error("synthetic rename failure"); }) },
+      fileOperations: { rename: vi.fn(async () => { throw Object.assign(new Error("synthetic rename failure"), { code: "EIO" }); }) },
     });
 
     await expect(failingStore.save(makeRecord("replacement")))
-      .rejects.toBeInstanceOf(GuidedNotesStorageError);
+      .rejects.toMatchObject({ name: "GuidedNotesStorageError", operation: "rename", code: "EIO" } satisfies Partial<GuidedNotesStorageError>);
     expect(await readFile(filePath)).toEqual(before);
     expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
   });
@@ -234,6 +359,92 @@ describe("EncryptedGuidedNotesStore", () => {
     expect(await readFile(filePath)).toEqual(before);
     expect(await store.readState()).toMatchObject({ revision: "before-failure", currentNote: { id: "note-1" } });
     expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+  });
+
+  it("retries a controlled transient replacement lock sequence", async () => {
+    const operations: string[] = [];
+    const temporaryHandle = {
+      writeFile: vi.fn(async () => { operations.push("writeFile"); }),
+      sync: vi.fn(async () => { operations.push("sync"); }),
+      close: vi.fn(async () => { operations.push("close"); }),
+    } as unknown as Awaited<ReturnType<typeof openFile>>;
+    const rename = vi.fn(async () => {
+      operations.push("rename");
+      if (rename.mock.calls.length < 3) throw Object.assign(new Error("synthetic transient replace lock"), { code: "EPERM" });
+    });
+    const store = makeStore({
+      fileOperations: {
+        mkdir: vi.fn(async () => { operations.push("mkdir"); }) as NonNullable<StoreOptions["fileOperations"]>["mkdir"],
+        open: vi.fn(async () => { operations.push("open"); return temporaryHandle; }),
+        rename,
+        unlink: vi.fn(async () => { operations.push("unlink"); }),
+      },
+    });
+
+    await store.save(makeRecord("retry-success", "controlled retry"));
+
+    expect(rename).toHaveBeenCalledTimes(3);
+    expect(operations).toEqual(["mkdir", "open", "writeFile", "sync", "close", "rename", "rename", "rename"]);
+  });
+
+  it("preserves the encrypted file and removes the temp file after transient rename retries are exhausted", async () => {
+    const store = makeStore();
+    const original = makeRecord("before-retry-exhaustion", "必須保留的原始資料");
+    await store.save(original);
+    const before = await readFile(filePath);
+    const rename = vi.fn(async () => {
+      throw Object.assign(new Error("synthetic transient replace lock"), { code: "EPERM" });
+    });
+    const failingStore = makeStore({ fileOperations: { rename } });
+
+    await expect(failingStore.save(makeRecord("retry-exhaustion", "不可覆蓋原始資料")))
+      .rejects.toMatchObject({ name: "GuidedNotesStorageError", operation: "rename", code: "EPERM" } satisfies Partial<GuidedNotesStorageError>);
+
+    expect(rename).toHaveBeenCalledTimes(6);
+    expect(await readFile(filePath)).toEqual(before);
+    await expect(store.read()).resolves.toEqual(original);
+    expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+  });
+
+  it("round-trips repeated encrypted replacements without leaving temporary files", async () => {
+    const store = makeStore();
+    for (let index = 0; index < 24; index += 1) {
+      const record = makeRecord(`round-trip-${index}`, `第 ${index} 次加密儲存`);
+      await store.save(record);
+      await expect(store.read()).resolves.toEqual(record);
+      expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+    }
+  });
+
+  it("repeats version-2 migration and atomic version-3 replacement", async () => {
+    const store = makeStore();
+    for (let index = 0; index < 12; index += 1) {
+      const note = makeRecord(`migration-${index}`, `遷移題目 ${index}`);
+      const activity = makeActivityFixture(note);
+      await writeLegacyEnvelope(makeVersion2Payload(note, [activity]), 2);
+
+      const migrated = await store.readAggregate();
+      expect(migrated).toMatchObject({
+        formatVersion: 3,
+        guidedNotesState: { currentNote: note },
+        activities: [{
+          id: activity.id,
+          sourceSnapshot: {
+            sourceDocumentId: note.sourceDocumentId,
+            guidedNotesId: note.id,
+            complete: true,
+            mappings: [{ questionNumber: "1", worksheetTitle: "另一工作表", cellAddress: "B4", placeholder: "$A1$" }],
+          },
+        }],
+      });
+      await store.saveAggregate(migrated);
+      await expect(store.readAggregate()).resolves.toMatchObject({
+        formatVersion: 3,
+        guidedNotesState: { currentNote: note },
+        activities: [{ id: activity.id, sourceSnapshot: { guidedNotesId: note.id, complete: true } }],
+      });
+      expect(await readdir(temporaryDirectory)).toEqual(["guided-notes.enc"]);
+    }
   });
 });
 

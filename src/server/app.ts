@@ -12,6 +12,9 @@ import { ClassroomMutationCoordinator } from "./classroom-mutation-coordinator.j
 import { BuzzerActivityService, type ClassroomAggregatePort } from "./buzzer-activity/buzzer-activity-service.js";
 import { recoverRunningRounds } from "./buzzer-activity/activity-clock.js";
 import { createBuzzerActivityRouter } from "./buzzer-activity/buzzer-activity-routes.js";
+import { GoogleSheetsAuthorizationService } from "./buzzer-activity/google-sheets-authorization.js";
+import { BuzzerResultsExportService } from "./buzzer-activity/buzzer-results-export-service.js";
+import { GoogleSheetsWriter } from "./guided-notes/google-sheets-writer.js";
 
 export interface CreateAppOptions {
   accountFilePath?: string;
@@ -21,6 +24,7 @@ export interface CreateAppOptions {
   buzzerActivityRouter?: Router;
   guidedNotesStore?: CurrentGuidedNotesStore;
   mutationCoordinator?: ClassroomMutationCoordinator;
+  googleFetch?: typeof fetch;
 }
 
 export async function createApp(options: CreateAppOptions = {}) {
@@ -48,10 +52,20 @@ export async function createApp(options: CreateAppOptions = {}) {
   if (options.guidedNotesStore || process.env.GUIDED_NOTES_ENCRYPTION_KEY) {
     await recoverRunningRounds(aggregateStore, mutationCoordinator);
   }
+  const googleAuthorization = new GoogleSheetsAuthorizationService({
+    fetch: options.googleFetch,
+    getCurrentActivity: () => activityService.getCurrentActivity(),
+  });
+  const resultsExportService = new BuzzerResultsExportService({
+    activities: activityService,
+    authorization: googleAuthorization,
+    writer: new GoogleSheetsWriter({ fetch: options.googleFetch }),
+  });
   const guidedNotesService = new GuidedNotesService({
     store: classroomStore,
     coordinator: mutationCoordinator,
     activityUseGuard: activityService,
+    onActivityReplaced: (activityId) => googleAuthorization.clearForNewActivity(activityId),
   });
   const app = express();
 
@@ -61,9 +75,14 @@ export async function createApp(options: CreateAppOptions = {}) {
     next();
   });
   app.use(express.json({ limit: "256kb", strict: true }));
-  app.use("/api/auth", createAuthRouter(authService, sessionRegistry));
+  app.use("/api/auth", createAuthRouter(authService, sessionRegistry, (teacherAccountId) => googleAuthorization.revokeTeacher(teacherAccountId)));
   app.use("/api/guided-notes", options.guidedNotesRouter ?? createGuidedNotesRouter({ sessions: sessionRegistry, service: guidedNotesService }));
-  app.use("/api/buzzer-activity", options.buzzerActivityRouter ?? createBuzzerActivityRouter({ sessions: sessionRegistry, service: activityService }));
+  app.use("/api/buzzer-activity", options.buzzerActivityRouter ?? createBuzzerActivityRouter({
+    sessions: sessionRegistry,
+    service: activityService,
+    resultsExport: resultsExportService,
+    googleAuthorization,
+  }));
   app.use((_request, response) => {
     response.status(404).json({ error: "找不到此服務。" });
   });
@@ -80,5 +99,7 @@ export async function createApp(options: CreateAppOptions = {}) {
   app.locals.mutationCoordinator = mutationCoordinator;
   app.locals.guidedNotesService = guidedNotesService;
   app.locals.buzzerActivityService = activityService;
+  app.locals.googleSheetsAuthorizationService = googleAuthorization;
+  app.locals.buzzerResultsExportService = resultsExportService;
   return app;
 }

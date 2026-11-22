@@ -7,6 +7,7 @@ import ImportGuidedNotesForm from "../components/ImportGuidedNotesForm.js";
 import ImportGuidedNotesPreview from "../components/ImportGuidedNotesPreview.js";
 import TeacherBuzzerActivity from "../components/TeacherBuzzerActivity.js";
 import type { BuzzerActivityView } from "../api/buzzer-activity-api.js";
+import { logout } from "../api/auth-api.js";
 
 interface TeacherPageProps {
   identity: SafeIdentity;
@@ -15,12 +16,13 @@ interface TeacherPageProps {
   activityRecovering?: boolean;
   activityMessage?: string | null;
   onActivityRefresh?: () => void;
+  onLogout?: () => void;
 }
 
 const SEQUENCE_PREFIX = "guided-notes-open-sequence:";
 let fallbackSequence = 0;
 
-export default function TeacherPage({ identity, pageId, activityView = null, activityRecovering = false, activityMessage = null, onActivityRefresh = () => undefined }: TeacherPageProps) {
+export default function TeacherPage({ identity, pageId, activityView = null, activityRecovering = false, activityMessage = null, onActivityRefresh = () => undefined, onLogout = () => undefined }: TeacherPageProps) {
   const [state, setState] = useState<GuidedNotesCurrentStateDto | null>(null);
   const [flowId, setFlowId] = useState<string | null>(null);
   const [preview, setPreview] = useState<GuidedNotesImportPreviewDto | null>(null);
@@ -38,6 +40,16 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
   const validationGeneration = useRef(0);
   const sequenceRef = useRef(0);
   const [flowInitializationFailed, setFlowInitializationFailed] = useState(false);
+
+  const signOut = async () => {
+    setBusy(true);
+    try {
+      await logout(pageId);
+      onLogout();
+    } catch (cause) {
+      setLoadError(cause instanceof Error ? cause.message : "登出失敗，請稍後重試。");
+    } finally { setBusy(false); }
+  };
 
   const reloadCurrent = useCallback(async () => {
     const next = await guidedNotesApi.current(pageId);
@@ -196,7 +208,10 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
           <p className="text-xs font-bold tracking-[0.16em] text-[#6b806f]">教師工作區</p>
           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#20312e]">Guided Notes 學習單</h1>
         </div>
-        <span className="rounded-full bg-[#edf4ed] px-3 py-2 text-xs font-bold text-[#44624e]">老師 {identity.name}</span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-full bg-[#edf4ed] px-3 py-2 text-xs font-bold text-[#44624e]">老師 {identity.name}</span>
+          <button type="button" disabled={busy} onClick={() => void signOut()} className="min-h-10 rounded-lg border border-[#cdd8cd] px-3 text-xs font-semibold text-[#456351] disabled:opacity-50">登出</button>
+        </div>
       </header>
       <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.55fr)_minmax(0,0.55fr)_minmax(0,2.4fr)] gap-3 xl:grid-cols-[minmax(14rem,0.78fr)_minmax(16rem,1fr)_minmax(22rem,1.55fr)] xl:grid-rows-1 xl:gap-4">
         <section aria-labelledby="import-guided-notes-title" className="min-h-0 overflow-y-auto overscroll-auto rounded-2xl bg-[#fbfcfa] p-4 sm:p-5" tabIndex={0}>

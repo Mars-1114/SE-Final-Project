@@ -22,6 +22,7 @@ const SESSION_MAX_AGE_MS = 8 * 60 * 60 * 1000;
 export function createAuthRouter(
   authService: AuthService,
   sessions: SessionRegistry,
+  revokeTeacherAuthorization: (teacherAccountId: string) => void = () => undefined,
 ): Router {
   const router = Router();
 
@@ -56,6 +57,7 @@ export function createAuthRouter(
 
     try {
       const result = await authService.login(accountId, body.password, body.pageId);
+      if (result.identity.role === "teacher") revokeTeacherAuthorization(result.identity.accountId);
       response.cookie(cookieNameForPage(body.pageId), result.session.sessionId, {
         httpOnly: true,
         sameSite: "lax",
@@ -76,6 +78,22 @@ export function createAuthRouter(
     const session = selectRequestSession(request, response);
     if (!session) return;
     sendIdentityFromLookup(response, sessions.validate(session.sessionId, session.pageId));
+  });
+
+  router.post("/logout", (request, response) => {
+    const selected = selectRequestSession(request, response);
+    if (!selected) return;
+    const lookup = sessions.validate(selected.sessionId, selected.pageId);
+    if (lookup.status !== "active") {
+      sendSessionLookupError(response, lookup);
+      return;
+    }
+    const accountId = lookup.session.identity.accountId;
+    const isTeacher = lookup.session.identity.role === "teacher";
+    sessions.revoke(selected.sessionId);
+    if (isTeacher) revokeTeacherAuthorization(accountId);
+    response.clearCookie(cookieNameForPage(selected.pageId), { httpOnly: true, sameSite: "lax", path: "/" });
+    response.status(204).end();
   });
 
   router.get("/events", (request, response) => {

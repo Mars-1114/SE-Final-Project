@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import type { CurrentGuidedNotesRecord } from "../guided-notes/encrypted-guided-notes-store.js";
+import type { ExportSummary } from "../../shared/buzzer-results-export-contracts.js";
 import type {
   BuzzerActivityPhase,
   BuzzerRoundStatus,
@@ -11,6 +12,61 @@ export interface ActivityQuestion {
   questionNumber: string;
   text: string;
   displayOrder: number;
+}
+
+export interface AnswerAreaMapping {
+  questionNumber: string;
+  worksheetTitle: string;
+  cellAddress: string;
+  placeholder: string;
+}
+
+export interface BuzzerActivitySourceSnapshot {
+  sourceDocumentId: string;
+  sourceTitle: string;
+  guidedNotesId: string;
+  complete: boolean;
+  mappings: AnswerAreaMapping[];
+}
+
+export interface ExportedCellValue {
+  worksheetTitle: string;
+  cellAddress: string;
+  value: string;
+}
+
+export interface BuzzerResultExportState {
+  lastExportedAt: string | null;
+  lastActivityRevision: string | null;
+  lastOperationId: string | null;
+  lastOperationExpectedRevision: string | null;
+  lastOperationTeacherIdentity: string | null;
+  lastOperationFingerprint: string | null;
+  lastOperationSummary: ExportSummary | null;
+  completedOperationIds: string[];
+  lastExportedValues: Record<string, ExportedCellValue>;
+}
+
+export interface PendingExportTarget {
+  questionNumber: string;
+  worksheetTitle: string;
+  cellAddress: string;
+  preflightValue: string | null;
+  desiredValue: string;
+  isPlaceholder: boolean;
+}
+
+export interface PendingSourceExport {
+  sourceDocumentId: string;
+  operationId: string;
+  activityId: string;
+  expectedRevision: string;
+  teacherIdentity: string;
+  createdAt: string;
+  targetValues: PendingExportTarget[];
+  summary: ExportSummary;
+  readBackStatus: "unchecked" | "planned" | "old" | "mixed" | "unreadable";
+  writeSettlement: "pending" | "applied" | "rejected";
 }
 
 export interface BuzzerActivityRecord {
@@ -25,6 +81,8 @@ export interface BuzzerActivityRecord {
   currentRoundId: string | null;
   createdAt: string;
   finalizedAt: string | null;
+  sourceSnapshot: BuzzerActivitySourceSnapshot | null;
+  exportState: BuzzerResultExportState;
   rounds: BuzzerRound[];
 }
 
@@ -98,8 +156,52 @@ export function createBuzzerActivity(
     currentRoundId: null,
     createdAt: new Date(now).toISOString(),
     finalizedAt: null,
+    sourceSnapshot: {
+      sourceDocumentId: note.sourceDocumentId,
+      sourceTitle: note.sourceTitle,
+      guidedNotesId: note.id,
+      complete: true,
+      mappings: note.questions.map((question) => ({
+        questionNumber: question.number,
+        worksheetTitle: question.answerArea.location.worksheetTitle,
+        cellAddress: question.answerArea.location.cellAddress,
+        placeholder: `$A${question.number}$`,
+      })),
+    },
+    exportState: createEmptyExportState(),
     rounds: [],
   };
+}
+
+export function createEmptyExportState(): BuzzerResultExportState {
+  return {
+    lastExportedAt: null,
+    lastActivityRevision: null,
+    lastOperationId: null,
+    lastOperationExpectedRevision: null,
+    lastOperationTeacherIdentity: null,
+    lastOperationFingerprint: null,
+    lastOperationSummary: null,
+    completedOperationIds: [],
+    lastExportedValues: {},
+  };
+}
+
+export function isPendingSourceExport(value: unknown): value is PendingSourceExport {
+  if (!isRecord(value) || typeof value.sourceDocumentId !== "string" || !value.sourceDocumentId ||
+    typeof value.operationId !== "string" || !value.operationId ||
+    typeof value.activityId !== "string" || !value.activityId ||
+    typeof value.expectedRevision !== "string" || !value.expectedRevision ||
+    typeof value.teacherIdentity !== "string" || !value.teacherIdentity ||
+    typeof value.createdAt !== "string" || !isTimestamp(value.createdAt) ||
+    !Array.isArray(value.targetValues) || !isExportSummary(value.summary) ||
+    !["unchecked", "planned", "old", "mixed", "unreadable"].includes(String(value.readBackStatus)) ||
+    !["pending", "applied", "rejected"].includes(String(value.writeSettlement))) return false;
+  return value.targetValues.every((target) => isRecord(target) &&
+    typeof target.questionNumber === "string" && /^[1-9][0-9]*$/.test(target.questionNumber) &&
+    typeof target.worksheetTitle === "string" && typeof target.cellAddress === "string" &&
+    (target.preflightValue === null || typeof target.preflightValue === "string") &&
+    typeof target.desiredValue === "string" && typeof target.isPlaceholder === "boolean");
 }
 
 export function createRound(
@@ -166,6 +268,8 @@ export function isBuzzerActivityRecord(value: unknown): value is BuzzerActivityR
     typeof value.guidedNotesName !== "string" || !isPhase(value.phase) ||
     !(value.currentRoundId === null || typeof value.currentRoundId === "string") ||
     typeof value.createdAt !== "string" || !(value.finalizedAt === null || typeof value.finalizedAt === "string") ||
+    !(value.sourceSnapshot === undefined || value.sourceSnapshot === null || isSourceSnapshot(value.sourceSnapshot, value.questionSnapshot)) ||
+    !(value.exportState === undefined || isExportState(value.exportState)) ||
     !Array.isArray(value.questionSnapshot) || !Array.isArray(value.usedQuestionNumbers) || !Array.isArray(value.rounds)) return false;
   if (!value.id || !value.revision || !value.phaseRevision || !value.guidedNotesId ||
     !isTimestamp(value.createdAt) || (value.finalizedAt !== null && !isTimestamp(value.finalizedAt))) return false;
@@ -207,6 +311,51 @@ export function isBuzzerActivityRecord(value: unknown): value is BuzzerActivityR
   if (value.phase === "finished" && currentRound && currentRound.status !== "ended") return false;
   if ((value.phase === "finished") !== (value.finalizedAt !== null)) return false;
   return true;
+}
+
+export function isBuzzerActivityRecordV3(value: unknown): value is BuzzerActivityRecord {
+  return isBuzzerActivityRecord(value) && value.sourceSnapshot !== undefined &&
+    value.exportState !== undefined;
+}
+
+function isSourceSnapshot(value: unknown, questions: unknown): value is BuzzerActivitySourceSnapshot {
+  if (!isRecord(value) || typeof value.sourceDocumentId !== "string" || !value.sourceDocumentId ||
+    typeof value.sourceTitle !== "string" || typeof value.guidedNotesId !== "string" || !value.guidedNotesId ||
+    typeof value.complete !== "boolean" || !Array.isArray(value.mappings) || !Array.isArray(questions)) return false;
+  const questionNumbers = new Set((questions as Array<{ questionNumber: string }>).map((question) => question.questionNumber));
+  const seen = new Set<string>();
+  if (!value.mappings.every((mapping) => isRecord(mapping) &&
+    typeof mapping.questionNumber === "string" && questionNumbers.has(mapping.questionNumber) && !seen.has(mapping.questionNumber) &&
+    typeof mapping.worksheetTitle === "string" && typeof mapping.cellAddress === "string" &&
+    typeof mapping.placeholder === "string" && mapping.placeholder.length > 0 &&
+    (seen.add(mapping.questionNumber), true))) return false;
+  return !value.complete || seen.size === questionNumbers.size;
+}
+
+function isExportState(value: unknown): value is BuzzerResultExportState {
+  if (!isRecord(value) || !(value.lastExportedAt === null || (typeof value.lastExportedAt === "string" && isTimestamp(value.lastExportedAt))) ||
+    !(value.lastActivityRevision === null || typeof value.lastActivityRevision === "string") ||
+    !(value.lastOperationId === null || typeof value.lastOperationId === "string") ||
+    !(value.lastOperationExpectedRevision === null || typeof value.lastOperationExpectedRevision === "string") ||
+    !(value.lastOperationTeacherIdentity === null || typeof value.lastOperationTeacherIdentity === "string") ||
+    !(value.lastOperationFingerprint === null || typeof value.lastOperationFingerprint === "string") ||
+    !(value.lastOperationSummary === null || isExportSummary(value.lastOperationSummary)) ||
+    !Array.isArray(value.completedOperationIds) || !value.completedOperationIds.every((id) => typeof id === "string" && id.length > 0) ||
+    new Set(value.completedOperationIds).size !== value.completedOperationIds.length ||
+    !isRecord(value.lastExportedValues)) return false;
+  for (const [questionNumber, location] of Object.entries(value.lastExportedValues)) {
+    if (!/^[1-9][0-9]*$/.test(questionNumber) || !isRecord(location) ||
+      typeof location.worksheetTitle !== "string" || typeof location.cellAddress !== "string" ||
+      typeof location.value !== "string") return false;
+  }
+  return true;
+}
+
+function isExportSummary(value: unknown): value is ExportSummary {
+  return isRecord(value) && typeof value.exportedAt === "string" && isTimestamp(value.exportedAt) &&
+    Number.isInteger(value.writtenResultCount) && (value.writtenResultCount as number) >= 0 &&
+    Number.isInteger(value.placeholderCount) && (value.placeholderCount as number) >= 0 &&
+    Number.isInteger(value.unchangedResultCount) && (value.unchangedResultCount as number) >= 0;
 }
 
 function isRound(value: unknown): value is BuzzerRound {

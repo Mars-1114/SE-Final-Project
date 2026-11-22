@@ -1,4 +1,5 @@
 import type { CurrentGuidedNotesRecord } from "../../../src/server/guided-notes/encrypted-guided-notes-store.js";
+import type { BuzzerActivityRecord } from "../../../src/server/buzzer-activity/activity-model.js";
 
 export const SYNTHETIC_GROUPS = ["G01", "G02"] as const;
 
@@ -24,7 +25,7 @@ export function makeGuidedNotesFixture(questionCount = 3): CurrentGuidedNotesRec
   };
 }
 
-export function makeActivityFixture(note: CurrentGuidedNotesRecord = makeGuidedNotesFixture()) {
+export function makeActivityFixture(note: CurrentGuidedNotesRecord = makeGuidedNotesFixture()): BuzzerActivityRecord {
   return {
     id: "activity-synthetic",
     revision: "activity-view-1",
@@ -41,6 +42,29 @@ export function makeActivityFixture(note: CurrentGuidedNotesRecord = makeGuidedN
     currentRoundId: null,
     createdAt: "2026-11-20T00:00:00.000Z",
     finalizedAt: null,
+    sourceSnapshot: {
+      sourceDocumentId: note.sourceDocumentId,
+      sourceTitle: note.sourceTitle,
+      guidedNotesId: note.id,
+      complete: true,
+      mappings: note.questions.map((question) => ({
+        questionNumber: question.number,
+        worksheetTitle: question.answerArea.location.worksheetTitle,
+        cellAddress: question.answerArea.location.cellAddress,
+        placeholder: `$A${question.number}$`,
+      })),
+    },
+    exportState: {
+      lastExportedAt: null,
+      lastActivityRevision: null,
+      lastOperationId: null,
+      lastOperationExpectedRevision: null,
+      lastOperationTeacherIdentity: null,
+      lastOperationFingerprint: null,
+      lastOperationSummary: null,
+      completedOperationIds: [],
+      lastExportedValues: {},
+    },
     rounds: [],
   };
 }
@@ -63,11 +87,12 @@ export function makeRoundFixture(questionNumbers = ["1"], remainingMs = 60_000) 
 export function makeClassroomAggregate(note: CurrentGuidedNotesRecord = makeGuidedNotesFixture()) {
   const activity = makeActivityFixture(note);
   return {
-    formatVersion: 2 as const,
+    formatVersion: 3 as const,
     classroomRevision: "classroom-revision-1",
     guidedNotesState: { revision: "note-revision-1", currentNote: note },
     currentActivityId: activity.id,
     activities: [activity],
+    pendingExports: [],
   };
 }
 

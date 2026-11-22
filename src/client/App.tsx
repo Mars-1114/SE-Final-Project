@@ -273,6 +273,7 @@ function AuthenticatedWorkspace({ view, onUnauthorized }: { view: AuthenticatedV
       activityRecovering={activity.recovering}
       activityMessage={activity.message}
       onActivityRefresh={activity.refreshAfterMutation}
+      onLogout={() => onUnauthorized(view.pageId)}
     />;
   }
   return <StudentPage

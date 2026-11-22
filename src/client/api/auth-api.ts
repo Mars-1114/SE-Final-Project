@@ -42,6 +42,20 @@ export async function restoreSession(
   return readIdentity(response);
 }
 
+export async function logout(pageId: string, fetcher: typeof fetch = fetch): Promise<void> {
+  const response = await fetcher("/api/auth/logout", {
+    method: "POST",
+    credentials: "same-origin",
+    cache: "no-store",
+    headers: { "X-Page-Id": pageId },
+  });
+  if (response.status !== 204) {
+    let body: unknown;
+    try { body = await response.json(); } catch { body = undefined; }
+    throw new ApiClientError(response.status, isRecord(body) && typeof body.error === "string" ? body.error : AUTH_MESSAGES.serviceUnavailable);
+  }
+}
+
 async function readIdentity(response: Response): Promise<SafeIdentity> {
   let body: unknown;
   try {

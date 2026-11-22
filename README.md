@@ -6,7 +6,7 @@
 
 - Node.js 24.7 或更新版本與 npm。
 - 支援 Web Locks API 的瀏覽器。
-- 不需要資料庫或外部服務。
+- 不需要資料庫。使用匯出功能需設定測試用 Google Cloud 專案與 OAuth。
 
 ## 安裝與首次設定
 
@@ -15,6 +15,10 @@ npm install
 ```
 
 將 `.env.example` 複製為 `.env.local`，設定本機測試用的 `DEMO_INITIAL_PASSWORD`。這組密碼供五個合成帳號共用，請勿使用個人密碼或提交 `.env.local`。
+
+若要驗證搶答結果匯出，請在 Google Cloud 測試專案啟用 Google Drive API、Google Sheets API 及 Google Picker API，並將測試老師帳號加入 OAuth consent screen 的測試使用者。建立 OAuth Web client，授權 JavaScript origin 設為 `http://localhost:5173`；將 client ID 放入 `VITE_GOOGLE_CLIENT_ID`，client secret 放入伺服器專用的 `GOOGLE_OAUTH_CLIENT_SECRET`，並將同一 origin 設為 `GOOGLE_OAUTH_APP_ORIGIN`。建立僅限 Google Picker API 的瀏覽器 API key，限制允許來源為 `http://localhost:5173/*`，並確認 Picker iframe 在 `docs.google.com` 執行時可載入。將 API key 與 Cloud project number 分別放入 `VITE_GOOGLE_PICKER_API_KEY`、`VITE_GOOGLE_CLOUD_PROJECT_NUMBER`。`VITE_` 設定會提供給瀏覽器，不得放入 secret；OAuth client secret 不可加上 `VITE_` 前綴。
+
+以有編輯權的測試老師 Google 帳號建立合成 Google Sheets，放入多題標記及答案區後，再透過教師頁匯入。不要使用正式課程文件或學生真實資料。匯出只支援該活動最初匯入的文件。
 
 ```text
 npm run seed:demo

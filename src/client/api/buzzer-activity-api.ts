@@ -8,6 +8,16 @@ import type {
   SubmitBuzzerAnswersRequest,
   TeacherBuzzerActivityView,
 } from "../../shared/buzzer-activity-contracts.js";
+import type {
+  AuthorizationConfirmRequest,
+  AuthorizationConfirmResponse,
+  AuthorizationExchangeRequest,
+  AuthorizationExchangeResponse,
+  BuzzerResultsExportRequest,
+  BuzzerResultsExportResponse,
+  BuzzerResultsExportStatusResponse,
+  BuzzerResultsExportErrorResponse,
+} from "../../shared/buzzer-results-export-contracts.js";
 
 export type BuzzerActivityView = TeacherBuzzerActivityView | StudentBuzzerActivityView;
 
@@ -17,6 +27,7 @@ export class BuzzerActivityApiError extends Error {
     message: string,
     readonly code?: string,
     readonly results?: BuzzerSubmissionReceipt["results"],
+    readonly writeSettlement?: "pending" | "settled",
   ) {
     super(message);
     this.name = "BuzzerActivityApiError";
@@ -34,6 +45,10 @@ export interface BuzzerActivityApi {
   submit(pageId: string, roundId: string, request: SubmitBuzzerAnswersRequest): Promise<BuzzerSubmissionReceipt>;
   recall(pageId: string, roundId: string, questionNumber: string, activityId: string): Promise<void>;
   returnAnswer(pageId: string, request: ReturnBuzzerAnswerRequest): Promise<TeacherBuzzerActivityView>;
+  exchangeGoogleAuthorization(pageId: string, request: AuthorizationExchangeRequest): Promise<AuthorizationExchangeResponse>;
+  confirmGoogleAuthorization(pageId: string, request: AuthorizationConfirmRequest): Promise<AuthorizationConfirmResponse>;
+  exportResults(pageId: string, request: BuzzerResultsExportRequest): Promise<BuzzerResultsExportResponse>;
+  exportStatus(pageId: string): Promise<BuzzerResultsExportStatusResponse>;
 }
 
 export const buzzerActivityApi: BuzzerActivityApi = {
@@ -49,6 +64,10 @@ export const buzzerActivityApi: BuzzerActivityApi = {
     await call<void>(pageId, `/current/rounds/${encodeURIComponent(roundId)}/submissions/${encodeURIComponent(questionNumber)}`, "DELETE", { activityId }, 204);
   },
   returnAnswer: (pageId, request) => call(pageId, "/current/answers/return", "POST", request),
+  exchangeGoogleAuthorization: (pageId, request) => call(pageId, "/current/export/authorization/exchange", "POST", request, 200, undefined, fetch, true),
+  confirmGoogleAuthorization: (pageId, request) => call(pageId, "/current/export/authorization/confirm", "POST", request, 200, undefined, fetch, true),
+  exportResults: (pageId, request) => call(pageId, "/current/export", "POST", request),
+  exportStatus: (pageId) => call(pageId, "/current/export/status"),
 };
 
 async function call<T>(
@@ -59,6 +78,7 @@ async function call<T>(
   expectedStatus = 200,
   signal?: AbortSignal,
   fetcher: typeof fetch = fetch,
+  protectAuthorization = false,
 ): Promise<T> {
   const response = await fetcher(`/api/buzzer-activity${path}`, {
     method,
@@ -67,6 +87,7 @@ async function call<T>(
     signal,
     headers: {
       "X-Page-Id": pageId,
+      ...(protectAuthorization ? { "X-Requested-With": "XMLHttpRequest" } : {}),
       ...(body === undefined ? {} : { "Content-Type": "application/json" }),
     },
     ...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -82,12 +103,13 @@ async function call<T>(
       error?.error ?? "服務暫時無法使用，請稍後重試。",
       error?.code,
       error?.results,
+      error?.writeSettlement,
     );
   }
   if (response.status !== expectedStatus) throw new BuzzerActivityApiError(response.status, "服務回應格式無效。");
   return payload as T;
 }
 
-function isErrorResponse(value: unknown): value is BuzzerActivityErrorResponse {
+function isErrorResponse(value: unknown): value is BuzzerActivityErrorResponse & Pick<BuzzerResultsExportErrorResponse, "writeSettlement"> {
   return typeof value === "object" && value !== null && "error" in value && typeof value.error === "string";
 }

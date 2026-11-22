@@ -1,7 +1,15 @@
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import * as fs from "node:fs/promises";
 import { dirname, resolve } from "node:path";
-import { isBuzzerActivityRecord } from "../buzzer-activity/activity-model.js";
+import {
+  createEmptyExportState,
+  isBuzzerActivityRecord,
+  isBuzzerActivityRecordV3,
+  isPendingSourceExport,
+  type BuzzerActivityRecord,
+  type BuzzerActivitySourceSnapshot,
+  type PendingSourceExport,
+} from "../buzzer-activity/activity-model.js";
 
 export interface GuidedNotesSourceLocation {
   worksheetTitle: string;
@@ -35,6 +43,8 @@ export interface CurrentGuidedNotesState {
 }
 
 export const INITIAL_GUIDED_NOTES_REVISION = "initial-empty-state";
+type AtomicSaveStage = "mkdir" | "open" | "writeFile" | "sync" | "close" | "rename";
+const RENAME_RETRY_DELAYS_MS = [10, 25, 50, 100, 200] as const;
 
 export interface CurrentGuidedNotesStore {
   readState(): Promise<CurrentGuidedNotesState>;
@@ -47,22 +57,23 @@ export interface CurrentGuidedNotesStore {
 }
 
 export interface ClassroomAggregate {
-  formatVersion: 2;
+  formatVersion: 3;
   classroomRevision: string;
   guidedNotesState: CurrentGuidedNotesState;
   currentActivityId: string | null;
   activities: unknown[];
+  pendingExports: PendingSourceExport[];
 }
 
 export class GuidedNotesStorageError extends Error {
-  constructor() {
+  constructor(readonly operation?: AtomicSaveStage, readonly code?: string) {
     super("Guided Notes storage is unavailable.");
     this.name = "GuidedNotesStorageError";
   }
 }
 
 interface EncryptedEnvelope {
-  formatVersion: 1 | 2;
+  formatVersion: 1 | 2 | 3;
   iv: string;
   authTag: string;
   ciphertext: string;
@@ -155,14 +166,18 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
       const parsed: unknown = JSON.parse(plaintext);
       if (envelope.formatVersion === 1 && isCurrentGuidedNotesState(parsed)) {
         return {
-          formatVersion: 2,
+          formatVersion: 3,
           classroomRevision: `legacy-${parsed.revision}`,
           guidedNotesState: parsed,
           currentActivityId: null,
           activities: [],
+          pendingExports: [],
         };
       }
-      if (envelope.formatVersion !== 2 || !isClassroomAggregate(parsed)) {
+      if (envelope.formatVersion === 2 && isClassroomAggregateV2(parsed)) {
+        return migrateVersion2Aggregate(parsed);
+      }
+      if (envelope.formatVersion !== 3 || !isClassroomAggregate(parsed)) {
         throw new GuidedNotesStorageError();
       }
       return parsed;
@@ -181,7 +196,7 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
       cipher.final(),
     ]);
     const envelope: EncryptedEnvelope = {
-      formatVersion: 2,
+      formatVersion: 3,
       iv: iv.toString("base64"),
       authTag: cipher.getAuthTag().toString("base64"),
       ciphertext: ciphertext.toString("base64"),
@@ -201,15 +216,21 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
     const directory = dirname(this.filePath);
     const temporaryPath = `${this.filePath}.${randomBytes(12).toString("hex")}.tmp`;
     let handle: Awaited<ReturnType<typeof fs.open>> | undefined;
+    let operation: AtomicSaveStage = "mkdir";
     try {
       await this.fileOps.mkdir(directory, { recursive: true, mode: 0o700 });
+      operation = "open";
       handle = await this.fileOps.open(temporaryPath, "wx", 0o600);
+      operation = "writeFile";
       await handle.writeFile(contents);
+      operation = "sync";
       await handle.sync();
+      operation = "close";
       await handle.close();
       handle = undefined;
-      await this.fileOps.rename(temporaryPath, this.filePath);
-    } catch {
+      operation = "rename";
+      await this.renameWithTransientRetry(temporaryPath);
+    } catch (cause) {
       if (handle) {
         try {
           await handle.close();
@@ -222,7 +243,20 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
       } catch {
         // A missing temporary file needs no cleanup.
       }
-      throw new GuidedNotesStorageError();
+      throw new GuidedNotesStorageError(operation, safeFileErrorCode(cause));
+    }
+  }
+
+  private async renameWithTransientRetry(temporaryPath: string): Promise<void> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await this.fileOps.rename(temporaryPath, this.filePath);
+        return;
+      } catch (cause) {
+        const delayMs = RENAME_RETRY_DELAYS_MS[attempt];
+        if (delayMs === undefined || !isTransientReplaceError(cause)) throw cause;
+        await new Promise<void>((resolveDelay) => setTimeout(resolveDelay, delayMs));
+      }
     }
   }
 
@@ -237,17 +271,29 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
   }
 }
 
+function safeFileErrorCode(value: unknown): string | undefined {
+  if (typeof value !== "object" || value === null || !("code" in value)) return undefined;
+  const code = value.code;
+  return typeof code === "string" && /^[A-Z0-9_]+$/.test(code) ? code : undefined;
+}
+
+function isTransientReplaceError(value: unknown): boolean {
+  const code = safeFileErrorCode(value);
+  return code === "EACCES" || code === "EBUSY" || code === "EEXIST" || code === "ENOTEMPTY" || code === "EPERM";
+}
+
 function createRevision(): string {
   return randomBytes(18).toString("base64url");
 }
 
 function emptyClassroomAggregate(): ClassroomAggregate {
   return {
-    formatVersion: 2,
+    formatVersion: 3,
     classroomRevision: createRevision(),
     guidedNotesState: { revision: INITIAL_GUIDED_NOTES_REVISION, currentNote: null },
     currentActivityId: null,
     activities: [],
+    pendingExports: [],
   };
 }
 
@@ -255,7 +301,7 @@ function parseEnvelope(contents: Buffer): EncryptedEnvelope {
   const value: unknown = JSON.parse(contents.toString("utf8"));
   if (
     !isRecord(value) ||
-    (value.formatVersion !== 1 && value.formatVersion !== 2) ||
+    (value.formatVersion !== 1 && value.formatVersion !== 2 && value.formatVersion !== 3) ||
     typeof value.iv !== "string" ||
     typeof value.authTag !== "string" ||
     typeof value.ciphertext !== "string"
@@ -267,18 +313,81 @@ function parseEnvelope(contents: Buffer): EncryptedEnvelope {
 }
 
 function isClassroomAggregate(value: unknown): value is ClassroomAggregate {
+  if (!isRecord(value) || value.formatVersion !== 3 ||
+    typeof value.classroomRevision !== "string" || value.classroomRevision.length === 0 ||
+    !isCurrentGuidedNotesState(value.guidedNotesState) ||
+    !(value.currentActivityId === null || typeof value.currentActivityId === "string") ||
+    !Array.isArray(value.activities) || !Array.isArray(value.pendingExports)) return false;
+
+  const activityIds = new Set<string>();
+  for (const activity of value.activities) {
+    if (!isBuzzerActivityRecordV3(activity) || activityIds.has(activity.id)) return false;
+    activityIds.add(activity.id);
+  }
+  const pendingSources = new Set<string>();
+  for (const pending of value.pendingExports) {
+    if (!isPendingSourceExport(pending) || pendingSources.has(pending.sourceDocumentId)) return false;
+    pendingSources.add(pending.sourceDocumentId);
+  }
+  return value.currentActivityId === null || activityIds.has(value.currentActivityId);
+}
+
+function isClassroomAggregateV2(value: unknown): value is Omit<ClassroomAggregate, "formatVersion" | "pendingExports"> & { formatVersion: 2 } {
   if (!isRecord(value) || value.formatVersion !== 2 ||
     typeof value.classroomRevision !== "string" || value.classroomRevision.length === 0 ||
     !isCurrentGuidedNotesState(value.guidedNotesState) ||
     !(value.currentActivityId === null || typeof value.currentActivityId === "string") ||
     !Array.isArray(value.activities)) return false;
-
   const activityIds = new Set<string>();
   for (const activity of value.activities) {
     if (!isBuzzerActivityRecord(activity) || activityIds.has(activity.id)) return false;
     activityIds.add(activity.id);
   }
   return value.currentActivityId === null || activityIds.has(value.currentActivityId);
+}
+
+function migrateVersion2Aggregate(
+  aggregate: Omit<ClassroomAggregate, "formatVersion" | "pendingExports"> & { formatVersion: 2 },
+): ClassroomAggregate {
+  const note = aggregate.guidedNotesState.currentNote;
+  const activities = aggregate.activities.map((value) => {
+    const activity = value as BuzzerActivityRecord;
+    let sourceSnapshot = activity.sourceSnapshot;
+    if (sourceSnapshot === undefined) {
+      sourceSnapshot = null;
+      if (note && note.id === activity.guidedNotesId) {
+        const mappings = activity.questionSnapshot.flatMap((question) => {
+          const sourceQuestion = note.questions.find((item) => item.number === question.questionNumber);
+          return sourceQuestion ? [{
+            questionNumber: question.questionNumber,
+            worksheetTitle: sourceQuestion.answerArea.location.worksheetTitle,
+            cellAddress: sourceQuestion.answerArea.location.cellAddress,
+            placeholder: `$A${question.questionNumber}$`,
+          }] : [];
+        });
+        sourceSnapshot = {
+          sourceDocumentId: note.sourceDocumentId,
+          sourceTitle: note.sourceTitle,
+          guidedNotesId: note.id,
+          complete: mappings.length === activity.questionSnapshot.length,
+          mappings,
+        } satisfies BuzzerActivitySourceSnapshot;
+      }
+    }
+    return {
+      ...activity,
+      sourceSnapshot,
+      exportState: activity.exportState ?? createEmptyExportState(),
+    };
+  });
+  return {
+    formatVersion: 3,
+    classroomRevision: aggregate.classroomRevision,
+    guidedNotesState: aggregate.guidedNotesState,
+    currentActivityId: aggregate.currentActivityId,
+    activities,
+    pendingExports: [],
+  };
 }
 
 function decodeBase64(value: string): Buffer {

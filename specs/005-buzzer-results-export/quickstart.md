@@ -2,7 +2,7 @@
 
 ## Purpose
 
-驗證 teacher-only 結果匯出、Google 單檔授權、重匯更新／還原原佔位符及失敗保護。此文件規劃後的實作驗收流程；目前尚未執行產品測試。
+驗證 teacher-only 結果匯出、Google 單檔授權、重匯更新／還原原佔位符及失敗保護。自動化測試以合成 Google API 與工作表資料完成，不會連到真實 Google Cloud 專案。
 
 ## Prerequisites
 
@@ -61,5 +61,20 @@
 
 預期結果：server typecheck 與 Vite production build 成功。
 
-每一條命令與上述人工驗收均應記錄實際結果；本規劃階段未執行它們。
+## Implementation validation results (2026-11-22)
+
+- `npm run typecheck` — passed; client, shared and server TypeScript checks completed without errors.
+- `npm run test:run -- --maxWorkers=4` — passed: 41 test files and 309 tests. This includes the synthetic Google API integration journey plus service, writer, authorization, recovery, migration and client tests. The missing-configuration client test explicitly stubs all three public Google settings to empty values, so the configured local `.env.local` cannot accidentally start GIS loading.
+- `npm run build` — passed; server typecheck and Vite production build completed.
+- The synthetic Google scenarios for refresh/re-authorization, permissions, retained/restored placeholders, legacy moved targets, pending and late batch settlement, and ordered operation replay are covered by automated tests. No real Google Cloud account or sheet was contacted.
+- The Google client ID, Picker key, project number and server client secret are present in `.env.local` (values were not displayed). The signed-in synthetic teacher page and its session/status API requests returned successfully. The first live export against an older activity failed closed because Q1 had no saved import-time cell mapping; it sent no write. The same user-confirmed synthetic `SE Guided Notes` sheet was re-imported, creating an activity with original mappings for Q1–Q6.
+- Live Google acceptance completed through the user-operated OAuth and Picker flow on the dedicated synthetic sheet. T001 ended a round containing accepted Q1/G01 answer `合成答案` followed by a newline and `符號 & <測試>`, plus Q2/G02 answer `第二題答案 / ?`, then exported. The persisted operation summary reported 2 written results, 4 placeholders, and 0 unchanged results. Sheet review confirmed Q1 contains the multiline answer followed by `_G01`, Q2=`第二題答案 / ?_G02`, and Q3–Q6 retained `$A3$` through `$A6$` in their original cells. A brief manual range-entry typo during review was undone; Q3 was then re-read as `$A3$` before continuing.
+- In the same ended activity, T001 returned the Q1/G01 answer and exported again without a new OAuth/Picker flow. The operation summary reported 0 written answers, 5 placeholders, and 1 unchanged answer. Read-back confirmed Q1 restored `$A1$` while Q2 remained `第二題答案 / ?_G02`.
+- Late-batch recovery now waits for and returns a persisted success or definite rejection when settlement arrives during target read-back, while reporting a newer same-document pending restriction. Client regressions confirm a prior activity's late pending success/error triggers current-activity status refresh without carrying its recovery ID or warning into the replacement activity.
+- `tests/unit/server/encrypted-guided-notes-store.test.ts` passed three consecutive runs (18 tests each). Each run performs 24 encrypted record replacements and 12 v2 migration-to-v3 atomic replacements. The controlled rename dependency deterministically throws `EPERM` twice and succeeds on its third call; a separate exhausted-retry test makes six controlled `EPERM` failures while using the real temporary file, then verifies the prior encrypted file is unchanged and the temporary file is removed. Permanent non-transient failures report only the operation stage and safe filesystem error code.
+- Pending-write guidance is visible after reload even during preparation, where no export control is shown. When same-revision polling confirms settlement, the pending-only message clears while the valid cell-value summary stays visible.
+- Responsive emulation was used to inspect 390×844, 768×1024, 1280×720 and 1280×600 CSS-pixel viewports at 100% zoom. At each size `window.innerWidth/innerHeight` matched the requested viewport, and document/body `scrollWidth/scrollHeight` equaled their client dimensions (no outer overflow). Visual review showed the teacher ended-activity controls and content at each size. At 1280×600 the page has internal overflow containers; their `tabIndex=0` and mouse-wheel plus focused `PageDown` both moved the answer-detail panel internally. Component tests verify keyboard focusability, preservation of the duration draft and focus, and preservation of both internal panel `scrollTop` values across same-phase background refreshes. The teacher view's only input is `type="number"`; native number inputs do not expose text caret/selection ranges, so caret/selection preservation is not applicable to this screen.
+- The PlantUML component, class and sequence diagrams were reviewed against the implementation; no diagram changes were needed.
+
+The automated outcomes above are the actual results for this implementation run. The manual real-Google OAuth/Picker, export, and cell readback acceptance is complete. T027 is complete: all four viewport sizes were checked with no outer scrolling; internal overflow is reachable with mouse and keyboard; and the component regression test confirms input value/focus and internal scroll positions survive same-phase background refreshes. Caret/selection does not apply to the teacher view's number input.
 

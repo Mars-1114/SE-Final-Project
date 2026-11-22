@@ -8,10 +8,16 @@ import {
 } from "../auth/require-teacher-session.js";
 import { BuzzerActivityService, BuzzerActivityServiceError } from "./buzzer-activity-service.js";
 import type { BuzzerPhaseCommandRequest, StartBuzzerRoundRequest } from "../../shared/buzzer-activity-contracts.js";
+import type { BuzzerResultsExportRequest, AuthorizationExchangeRequest, AuthorizationConfirmRequest } from "../../shared/buzzer-results-export-contracts.js";
+import { BuzzerResultsExportError, BuzzerResultsExportService } from "./buzzer-results-export-service.js";
+import { GoogleAuthorizationError, GoogleSheetsAuthorizationService } from "./google-sheets-authorization.js";
+import { GoogleSheetsWriterError } from "../guided-notes/google-sheets-writer.js";
 
 export interface BuzzerActivityRouterOptions {
   sessions?: SessionRegistry;
   service: BuzzerActivityService;
+  resultsExport?: BuzzerResultsExportService;
+  googleAuthorization?: GoogleSheetsAuthorizationService;
 }
 
 export function createBuzzerActivityRouter(options: BuzzerActivityRouterOptions): Router {
@@ -148,6 +154,57 @@ export function createBuzzerActivityRouter(options: BuzzerActivityRouterOptions)
       .catch((cause) => sendFailure(response, cause));
   });
 
+  router.post("/current/export/authorization/exchange", (request, response) => {
+    const session = authorizeTeacher(request, response, options.sessions);
+    if (!session) return;
+    if (!requireExportServices(options, response) || !requireSameOriginAuthorization(request, response, options.googleAuthorization!.appOrigin)) return;
+    const body = objectBody(request.body) as unknown as AuthorizationExchangeRequest;
+    void options.googleAuthorization!.exchangeCode(session.identity, body.activityId, body.code)
+      .then((result) => {
+        if (!revalidateActivePageSession(session, response, options.sessions!)) return;
+        response.status(200).json(result);
+      })
+      .catch((cause) => sendExportFailure(response, cause));
+  });
+
+  router.post("/current/export/authorization/confirm", (request, response) => {
+    const session = authorizeTeacher(request, response, options.sessions);
+    if (!session) return;
+    if (!requireExportServices(options, response) || !requireSameOriginAuthorization(request, response, options.googleAuthorization!.appOrigin)) return;
+    const body = objectBody(request.body) as unknown as AuthorizationConfirmRequest;
+    void options.googleAuthorization!.confirmPickerSelection(session.identity, body.activityId, body.attemptId, body.selectedDocumentId)
+      .then((result) => {
+        if (!revalidateActivePageSession(session, response, options.sessions!)) return;
+        response.status(200).json(result);
+      })
+      .catch((cause) => sendExportFailure(response, cause));
+  });
+
+  router.get("/current/export/status", (request, response) => {
+    const session = authorizeTeacher(request, response, options.sessions);
+    if (!session) return;
+    if (!requireExportServices(options, response)) return;
+    void options.resultsExport!.getStatus(session.identity)
+      .then((result) => {
+        if (!revalidateActivePageSession(session, response, options.sessions!)) return;
+        response.status(200).json(result);
+      })
+      .catch((cause) => sendExportFailure(response, cause));
+  });
+
+  router.post("/current/export", (request, response) => {
+    const session = authorizeTeacher(request, response, options.sessions);
+    if (!session) return;
+    if (!requireExportServices(options, response)) return;
+    const body = objectBody(request.body) as unknown as BuzzerResultsExportRequest;
+    void options.resultsExport!.exportResults(session.identity, body)
+      .then((result) => {
+        if (!revalidateActivePageSession(session, response, options.sessions!)) return;
+        response.status(200).json(result);
+      })
+      .catch((cause) => sendExportFailure(response, cause));
+  });
+
   return router;
 }
 
@@ -206,4 +263,42 @@ function sendFailure(response: Response, cause: unknown): void {
 
 function sendError(response: Response, status: number, error: string, code: BuzzerActivityErrorResponse["code"]): void {
   response.status(status).json({ error, code });
+}
+
+function requireExportServices(options: BuzzerActivityRouterOptions, response: Response): boolean {
+  if (options.resultsExport && options.googleAuthorization) return true;
+  sendError(response, 503, "搶答匯出服務目前無法使用。", "STORAGE_UNAVAILABLE");
+  return false;
+}
+
+function requireSameOriginAuthorization(request: Request, response: Response, expectedOrigin: string): boolean {
+  if (request.get("Origin") === expectedOrigin && request.get("X-Requested-With") === "XMLHttpRequest") return true;
+  response.status(403).json({ error: "授權請求來源無效，請重新整理後再試。", code: "ORIGIN_FORBIDDEN" });
+  return false;
+}
+
+function sendExportFailure(response: Response, cause: unknown): void {
+  if (response.headersSent) return;
+  if (cause instanceof BuzzerActivityServiceError) {
+    sendFailure(response, cause);
+    return;
+  }
+  if (cause instanceof BuzzerResultsExportError || cause instanceof GoogleAuthorizationError) {
+    response.status(cause.status).json({
+      error: cause.message,
+      code: cause.code,
+      ...(cause instanceof BuzzerResultsExportError && cause.questionNumbers.length > 0 ? { questionNumbers: cause.questionNumbers } : {}),
+      ...(cause instanceof BuzzerResultsExportError && cause.writeSettlement ? { writeSettlement: cause.writeSettlement } : {}),
+    });
+    return;
+  }
+  if (cause instanceof GoogleSheetsWriterError) {
+    response.status(cause.status).json({
+      error: cause.message,
+      code: cause.code,
+      ...(cause.questionNumbers.length > 0 ? { questionNumbers: cause.questionNumbers } : {}),
+    });
+    return;
+  }
+  response.status(503).json({ error: "搶答匯出服務目前無法使用，請稍後再試。", code: "EXPORT_STATE_UNAVAILABLE" });
 }

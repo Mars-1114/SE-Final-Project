@@ -1,6 +1,8 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { BuzzerClockDto, TeacherActivityRecordDto } from "../../shared/buzzer-activity-contracts.js";
+import type { BuzzerResultsExportResponse, BuzzerResultsExportStatusResponse } from "../../shared/buzzer-results-export-contracts.js";
 import { BuzzerActivityApiError, buzzerActivityApi } from "../api/buzzer-activity-api.js";
+import { authorizeOriginalSheet } from "../buzzer-activity/google-sheets-authorization.js";
 import { projectRemainingTime } from "../buzzer-activity/clock-projection.js";
 
 interface TeacherBuzzerActivityProps {
@@ -18,6 +20,70 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
   const [message, setMessage] = useState("");
   const [clockNow, setClockNow] = useState(() => Date.now());
   const [inspectedQuestionNumber, setInspectedQuestionNumber] = useState<string | null>(null);
+  const [exportStatus, setExportStatus] = useState<BuzzerResultsExportStatusResponse | null>(null);
+  const [exportStatusMessage, setExportStatusMessage] = useState("");
+  const [exportBusy, setExportBusy] = useState(false);
+  const [exportMessage, setExportMessage] = useState("");
+  const [exportSummary, setExportSummary] = useState<BuzzerResultsExportResponse | null>(null);
+  const [exportStatusContextKey, setExportStatusContextKey] = useState<string | null>(null);
+  const [exportStatusOwnerKey, setExportStatusOwnerKey] = useState<string | null>(null);
+  const [exportStatusMessageContextKey, setExportStatusMessageContextKey] = useState<string | null>(null);
+  const statusRequestVersion = useRef(0);
+  const exportRequestVersion = useRef(0);
+  const pendingExportMessageOwnerKey = useRef<string | null>(null);
+  const exportContextKey = JSON.stringify([pageId, activity?.id ?? null, activity?.revision ?? null]);
+  const exportActivityKey = JSON.stringify([pageId, activity?.id ?? null]);
+  const currentExportStatus = exportStatusOwnerKey === exportActivityKey && exportStatus?.activityId === activity?.id
+    ? exportStatus
+    : null;
+  const currentExportStatusMessage = exportStatusMessageContextKey === exportContextKey ? exportStatusMessage : "";
+  const exportStatusFresh = exportStatusContextKey === exportContextKey && currentExportStatus !== null;
+  const currentExportContextKey = useRef(exportContextKey);
+  currentExportContextKey.current = exportContextKey;
+  const refreshStatusRef = useRef<() => Promise<BuzzerResultsExportStatusResponse | null>>(async () => null);
+
+  const refreshExportStatus = useCallback(async () => {
+    const contextKey = JSON.stringify([pageId, activity?.id ?? null, activity?.revision ?? null]);
+    const requestVersion = ++statusRequestVersion.current;
+    const isCurrent = () => requestVersion === statusRequestVersion.current && contextKey === currentExportContextKey.current;
+    try {
+      const status = await buzzerActivityApi.exportStatus(pageId);
+      if (!isCurrent()) return null;
+      setExportStatus(status);
+      setExportStatusOwnerKey(exportActivityKey);
+      setExportStatusContextKey(contextKey);
+      setExportStatusMessage("");
+      setExportStatusMessageContextKey(null);
+      if (status.writeSettlement === "settled" && status.activityId === activity?.id && pendingExportMessageOwnerKey.current === exportActivityKey) {
+        pendingExportMessageOwnerKey.current = null;
+        setExportMessage("");
+      }
+      return status;
+    } catch (cause) {
+      if (!isCurrent()) return null;
+      setExportStatusMessage(cause instanceof BuzzerActivityApiError ? cause.message : "無法確認原學習單的匯出狀態。");
+      setExportStatusMessageContextKey(contextKey);
+      return null;
+    }
+  }, [activity?.id, activity?.revision, exportActivityKey, pageId]);
+  refreshStatusRef.current = refreshExportStatus;
+
+  useEffect(() => {
+    void refreshExportStatus();
+  }, [refreshExportStatus]);
+
+  useEffect(() => {
+    exportRequestVersion.current += 1;
+    setExportSummary(null);
+    setExportMessage("");
+    pendingExportMessageOwnerKey.current = null;
+  }, [activity?.id, activity?.revision, pageId]);
+
+  useEffect(() => {
+    if (currentExportStatus?.writeSettlement !== "pending") return;
+    const timer = setInterval(() => void refreshExportStatus(), 3000);
+    return () => clearInterval(timer);
+  }, [currentExportStatus?.writeSettlement, refreshExportStatus]);
 
   useEffect(() => {
     if (activity?.phase === "preparing") setSelected([]);
@@ -83,6 +149,10 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
   const durationNumber = Number(duration);
   const canStart = activity.phase === "preparing" && selected.length > 0 && Number.isInteger(durationNumber) && durationNumber >= 1 && durationNumber <= 180;
   const selectedLabel = activity.phase === "rushing" ? "搶答進行中" : activity.phase === "paused" ? "搶答已暫停" : activity.phase === "round-ended" ? "本輪已結束" : activity.phase === "finished" ? "活動已結束" : "準備階段";
+  const exportStage = activity.phase === "round-ended" || activity.phase === "finished";
+  const exportPending = currentExportStatus?.writeSettlement === "pending";
+  const exportActionUnavailable = busy || exportBusy || recovering || !exportStatusFresh || currentExportStatusMessage !== "" ||
+    (currentExportStatus?.writeSettlement === "pending" && !currentExportStatus.recoverableOperation);
 
   const toggleQuestion = (number: string) => {
     setSelected((current) => current.includes(number) ? current.filter((value) => value !== number) : [...current, number]);
@@ -130,6 +200,98 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
     groupCode,
   }));
 
+  const exportResults = async () => {
+    if (!activity || exportBusy || recovering || !currentExportStatus || currentExportStatus.activityId !== activity.id ||
+      !exportStatusFresh || currentExportStatusMessage !== "") return;
+    const exportActivity = activity;
+    const requestContextKey = exportContextKey;
+    const requestVersion = ++exportRequestVersion.current;
+    const isCurrentRequest = () => requestVersion === exportRequestVersion.current && requestContextKey === currentExportContextKey.current;
+    const retry = currentExportStatus.writeSettlement === "pending";
+    const recovered = retry ? currentExportStatus.recoverableOperation : null;
+    if (retry && !recovered) {
+      setExportMessage("原學習單仍有未確認的寫入；請先使用原活動確認完成匯出，暫時無法再次寫入。");
+      return;
+    }
+    const operationId = recovered?.operationId ?? crypto.randomUUID();
+    const expectedRevision = recovered?.expectedRevision ?? exportActivity.revision;
+    setExportBusy(true);
+    setExportMessage("");
+    setExportSummary(null);
+    let writeMayBePending = false;
+    const submit = () => buzzerActivityApi.exportResults(pageId, {
+      activityId: exportActivity.id,
+      expectedRevision,
+      operationId,
+    });
+    const submitWithPendingFallback = () => {
+      writeMayBePending = true;
+      return submit();
+    };
+    const savePendingRestriction = (freshContext: string | null) => {
+      setExportStatus({
+        activityId: exportActivity.id,
+        writeSettlement: "pending",
+        recoverableOperation: { operationId, expectedRevision },
+      });
+      setExportStatusOwnerKey(JSON.stringify([pageId, exportActivity.id]));
+      setExportStatusContextKey(freshContext);
+      pendingExportMessageOwnerKey.current = JSON.stringify([pageId, exportActivity.id]);
+    };
+    try {
+      let result: BuzzerResultsExportResponse;
+      try {
+        result = await submitWithPendingFallback();
+      } catch (cause) {
+        if (!(cause instanceof BuzzerActivityApiError) || cause.code !== "GOOGLE_AUTH_REQUIRED") throw cause;
+        writeMayBePending = false;
+        const authorized = await authorizeOriginalSheet(pageId, exportActivity.id);
+        if (!authorized) {
+          if (isCurrentRequest()) setExportMessage("已取消 Google 授權，尚未匯出。");
+          return;
+        }
+        result = await submitWithPendingFallback();
+      }
+      if (!isCurrentRequest()) {
+        if (result.writeSettlement === "pending") void refreshStatusRef.current();
+        return;
+      }
+      setExportStatus({
+        activityId: result.activityId,
+        writeSettlement: result.writeSettlement,
+        recoverableOperation: result.writeSettlement === "pending" ? { operationId, expectedRevision } : null,
+      });
+      setExportStatusOwnerKey(JSON.stringify([pageId, exportActivity.id]));
+      setExportStatusContextKey(requestContextKey);
+      setExportSummary(result);
+      pendingExportMessageOwnerKey.current = result.writeSettlement === "pending" ? JSON.stringify([pageId, exportActivity.id]) : null;
+      setExportMessage(result.writeSettlement === "pending"
+        ? "已讀回預定結果，但 Google 批次仍未確認結束。系統會持續檢查狀態，期間不會重複寫入。"
+        : "匯出完成。");
+      await refreshStatusRef.current();
+      if (isCurrentRequest()) onRefresh();
+    } catch (cause) {
+      const error = cause instanceof BuzzerActivityApiError ? cause : null;
+      const uncertain = error?.writeSettlement === "pending" ||
+        (writeMayBePending && (!error || error.status >= 500));
+      if (!isCurrentRequest()) {
+        if (uncertain) void refreshStatusRef.current();
+        return;
+      }
+      pendingExportMessageOwnerKey.current = uncertain ? JSON.stringify([pageId, exportActivity.id]) : null;
+      if (uncertain) savePendingRestriction(requestContextKey);
+      else if (error?.writeSettlement === "settled") {
+        setExportStatus({ activityId: exportActivity.id, writeSettlement: "settled", recoverableOperation: null });
+        setExportStatusOwnerKey(JSON.stringify([pageId, exportActivity.id]));
+        setExportStatusContextKey(requestContextKey);
+      }
+      setExportMessage(error?.message ?? (cause instanceof Error ? cause.message : "匯出服務目前無法使用，請稍後重試。"));
+      await refreshStatusRef.current();
+    } finally {
+      setExportBusy(false);
+    }
+  };
+
   const inspectQuestion = activity?.phase === "preparing"
     ? activity.questions.find((question) => question.questionNumber === inspectedQuestionNumber) ?? activity.questions.find((question) => !question.used) ?? activity.questions[0] ?? null
     : null;
@@ -151,6 +313,21 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
 
       {refreshMessage ? <p role="status" className="mt-3 rounded-lg bg-[#f4f6f2] px-3 py-2 text-sm text-[#52665a]">{refreshMessage}</p> : null}
       {message ? <p role="alert" className="mt-3 rounded-lg bg-[#fff2ec] px-3 py-2 text-sm text-[#8c452b]">{message}</p> : null}
+
+      {exportPending ? <p role="status" className="mt-3 rounded-lg bg-[#fff6e7] px-3 py-2 text-sm text-[#805d23]">{currentExportStatus?.recoverableOperation ? "原活動仍有一筆匯出尚未確認完成；請先檢查匯出狀態，確認前不會再次寫入同一文件。" : "原學習單仍有屬於其他活動或老師的匯出尚未確認；目前活動只能保留文件寫入限制，不能重讀舊操作。"} 在原批次確認結束前，請老師與協作者暫停編輯原 Google Sheets，並暫停退回答案。</p> : null}
+      {exportStage ? (
+        <section aria-label="匯出搶答結果" className="mt-3 shrink-0 rounded-xl border border-[#dce7dc] bg-[#f8faf6] p-3 sm:p-4">
+          <div className="flex flex-wrap items-center gap-3">
+            <button type="button" aria-disabled={exportActionUnavailable} onClick={() => { if (!exportActionUnavailable) void exportResults(); }} className="min-h-11 rounded-lg bg-[#244c3c] px-4 text-sm font-bold text-white aria-disabled:cursor-not-allowed aria-disabled:opacity-50">
+              {exportBusy ? "正在匯出…" : currentExportStatus?.writeSettlement === "pending" ? "檢查匯出狀態" : "匯出至原學習單"}
+            </button>
+            <p className="min-w-0 flex-1 text-sm leading-6 text-[#52665a]">匯出完成前，請暫停編輯原 Google Sheets，並請協作者暫停編輯；也請暫停退回答案。本次會依送出時的有效答案更新原儲存格。</p>
+          </div>
+          {currentExportStatusMessage ? <p role="status" className="mt-2 text-sm text-[#8c452b]">{currentExportStatusMessage}</p> : null}
+          {exportMessage ? <p role="status" className="mt-2 text-sm text-[#315c4b]">{exportMessage}</p> : null}
+          {exportSummary ? <p className="mt-2 text-xs font-semibold text-[#65736b]">寫入答案 {exportSummary.writtenResultCount} 題 · 原佔位符 {exportSummary.placeholderCount} 題 · 未變更答案 {exportSummary.unchangedResultCount} 題</p> : null}
+        </section>
+      ) : null}
 
       {activity.phase === "preparing" ? (
         <section aria-label="準備階段控制" className="mt-3 shrink-0 rounded-xl bg-[#f8faf6] p-3 sm:p-4">

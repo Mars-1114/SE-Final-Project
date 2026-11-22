@@ -43,6 +43,7 @@ export interface GuidedNotesServiceOptions {
   registry?: ImportPreviewRegistry;
   activityUseGuard?: ActivityUseGuard;
   coordinator?: ClassroomMutationCoordinator;
+  onActivityReplaced?: (activityId: string) => void;
   now?: () => number;
 }
 
@@ -87,6 +88,7 @@ export class GuidedNotesService {
   readonly registry: ImportPreviewRegistry;
   readonly activityUseGuard: ActivityUseGuard;
   readonly coordinator: ClassroomMutationCoordinator;
+  private readonly onActivityReplaced?: (activityId: string) => void;
   private readonly now: () => number;
 
   constructor(options: GuidedNotesServiceOptions = {}) {
@@ -95,6 +97,7 @@ export class GuidedNotesService {
     this.registry = options.registry ?? new ImportPreviewRegistry();
     this.activityUseGuard = options.activityUseGuard ?? { isInUse: () => false };
     this.coordinator = options.coordinator ?? new ClassroomMutationCoordinator();
+    this.onActivityReplaced = options.onActivityReplaced;
     this.now = options.now ?? Date.now;
   }
 
@@ -217,6 +220,7 @@ export class GuidedNotesService {
           activities: [...aggregateAfterWait.activities, activity],
         };
         await this.store.saveAggregate(nextAggregate);
+        this.onActivityReplaced?.(activity.id);
       } else {
         await this.saveState(next);
       }

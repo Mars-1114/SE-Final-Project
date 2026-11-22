@@ -93,6 +93,14 @@ export class SessionRegistry {
     return this.activeByLoginKey.get(loginKey);
   }
 
+  revoke(sessionId: string): ActiveSession | undefined {
+    const session = this.sessionsById.get(sessionId);
+    if (!session || session.state !== "active") return undefined;
+    this.markReplaced(session);
+    this.removeSession(sessionId);
+    return session;
+  }
+
   dispose(): void {
     for (const timer of this.expiryTimers.values()) clearTimeout(timer);
     this.expiryTimers.clear();

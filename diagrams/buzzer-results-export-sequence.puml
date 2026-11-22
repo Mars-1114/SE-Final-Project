@@ -1,0 +1,38 @@
+@startuml
+title 搶答結果匯出 - 時序圖
+autonumber
+
+actor "老師" as Teacher
+participant "教師結果工作區" as UI
+participant "匯出資格檢查" as Guard
+participant "目前活動結果" as Results
+participant "原始填答位置與匯出狀態" as Mapping
+participant "Google Sheets 原文件" as Sheet
+
+Teacher -> UI : 選擇匯出結果
+UI -> Guard : 提交匯出要求
+Guard -> Guard : 確認老師身分、結束階段及結果同步
+alt 階段、同步或授權無效
+  Guard --> UI : 顯示原因並停止
+else 匯出資格有效
+  Guard -> Results : 取得已結束回合目前結果
+  Guard -> Mapping : 取得填答格、原佔位符及上次匯出值
+  Guard -> Sheet : 驗證文件、位置與目前儲存格值
+  alt 位置衝突、外部修改或文件不可寫
+    Sheet --> Guard : 回報驗證失敗
+    Guard --> UI : 顯示題號與錯誤，不部分寫入
+  else 所有目標均可安全更新
+    loop 每一題
+      alt 有有效成功答案
+        Guard -> Guard : 組合答案與既有組別代碼
+      else 無有效答案或題目已刪除
+        Guard -> Guard : 使用原始佔位符
+      end
+    end
+    Guard -> Sheet : 更新原填答格
+    Sheet --> Guard : 回報寫入結果
+    Guard -> Mapping : 保存最近一次成功匯出狀態
+    Guard --> UI : 顯示寫入題數與保留佔位符題數
+  end
+end
+@enduml

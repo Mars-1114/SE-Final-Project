@@ -1,0 +1,63 @@
+@startuml
+title 搶答結果匯出 - 類別圖
+hide empty members
+
+class BuzzerActivity {
+  phase
+  endedRounds
+}
+
+class Question {
+  number
+  deleted
+}
+
+class AnswerAreaMapping {
+  questionNumber
+  worksheetTitle
+  cellAddress
+  originalPlaceholder
+}
+
+class SuccessfulAnswer {
+  questionNumber
+  answerText
+  groupCode
+}
+
+class ExportState {
+  sourceDocument
+  lastSuccessfulValues
+  exportedAt
+}
+
+class TeacherAuthorization {
+  teacherIdentity
+  canEditSource
+}
+
+class ExportSummary {
+  writtenCount
+  placeholderCount
+  status
+}
+
+class GoogleSheetsDocument {
+  documentIdentity
+}
+
+BuzzerActivity "1" o-- "*" Question
+BuzzerActivity "1" o-- "*" SuccessfulAnswer
+Question "1" --> "1" AnswerAreaMapping
+AnswerAreaMapping "*" --> "1" GoogleSheetsDocument
+ExportState "*" --> "1" AnswerAreaMapping
+ExportState "*" --> "1" GoogleSheetsDocument
+TeacherAuthorization --> GoogleSheetsDocument : edit permission
+SuccessfulAnswer ..> ExportState : current value
+ExportSummary ..> BuzzerActivity : ended results
+
+note bottom of ExportState
+Tracks only the latest successful
+values for safe re-export.
+end note
+@enduml

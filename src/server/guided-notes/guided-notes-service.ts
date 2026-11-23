@@ -77,7 +77,7 @@ const MESSAGES: Record<GuidedNotesErrorCode, string> = {
   PREVIEW_EXPIRED: "驗證結果已失效，請重新驗證來源。",
   STALE_CURRENT_NOTE: "目前教材已更新，請重新載入後再驗證或操作。",
   GUIDED_NOTES_IN_USE: "目前教材正由未結束的搶答活動使用，暫時無法修改。",
-  INVALID_QUESTION_SELECTION: "題目選擇無效，請重新選擇；至少需保留一道題目。",
+  INVALID_QUESTION_SELECTION: "題目選擇無效，題組須整組刪除並至少保留一道題目；如要清空，請刪除整份 Guided Notes。",
   STORAGE_UNAVAILABLE: "教材儲存目前無法使用，請確認伺服器設定後重試。",
   TEACHER_REQUIRED: "僅限老師管理 Guided Notes。",
 };
@@ -261,8 +261,20 @@ export class GuidedNotesService {
       if (!current || !Array.isArray(request.questionNumbers) || request.questionNumbers.length === 0 ||
         !request.questionNumbers.every(isQuestionNumber)) throw error("INVALID_QUESTION_SELECTION");
       const selected = request.questionNumbers as string[];
-      if (new Set(selected).size !== selected.length || selected.some((number) => !current.questions.some((q) => q.number === number)) ||
-        selected.length >= current.questions.length) throw error("INVALID_QUESTION_SELECTION");
+      const selectedSet = new Set(selected);
+      if (selectedSet.size !== selected.length || selected.some((number) => !current.questions.some((q) => q.number === number))) {
+        throw error("INVALID_QUESTION_SELECTION");
+      }
+      const selectedGroups = new Set(current.questions
+        .filter((question) => selectedSet.has(question.number) && typeof question.groupNumber === "string")
+        .map((question) => question.groupNumber!));
+      for (const groupNumber of selectedGroups) {
+        const members = current.questions.filter((question) => question.groupNumber === groupNumber);
+        if (members.length < 2 || members.some((question) => !selectedSet.has(question.number))) {
+          throw error("INVALID_QUESTION_SELECTION");
+        }
+      }
+      if (selected.length >= current.questions.length) throw error("INVALID_QUESTION_SELECTION");
       return { ...current, questions: current.questions.filter((question) => !selected.includes(question.number)) };
     });
   }
@@ -338,7 +350,7 @@ export function toStateDto(state: CurrentGuidedNotesState): GuidedNotesCurrentSt
       sourceTitle: state.currentNote.sourceTitle,
       importedAt: state.currentNote.importedAt,
       questionCount: state.currentNote.questions.length,
-      questions: state.currentNote.questions.map(({ number, text }) => ({ number, text })),
+      questions: state.currentNote.questions.map(({ number, text, groupNumber }) => ({ number, text, groupNumber: groupNumber ?? null })),
     } : null,
   };
 }

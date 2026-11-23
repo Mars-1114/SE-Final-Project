@@ -4,6 +4,7 @@ import type { StudentBuzzerActivityView } from "../../shared/buzzer-activity-con
 import { BuzzerActivityApiError, buzzerActivityApi } from "../api/buzzer-activity-api.js";
 import { clearStudentAnswerSelection, clearStudentDraftsForPage, clearStudentDraft, loadStudentAnswerSelection, loadStudentDraft, saveStudentAnswerSelection, saveStudentDraft, type StudentAnswerSelectionRecord } from "../buzzer-activity/student-drafts.js";
 import { projectRemainingTime } from "../buzzer-activity/clock-projection.js";
+import type { StudentLiveQuestionDto } from "../../shared/buzzer-activity-contracts.js";
 
 interface StudentBuzzerActivityProps {
   view: StudentBuzzerActivityView;
@@ -268,11 +269,17 @@ export default function StudentBuzzerActivity({ view, pageId, sessionId = pageId
       setMessage("請先填寫至少一題答案再送出；空白題目不會送出。");
       return;
     }
-    const invalid = candidates.find(({ answer }) => {
+    const attemptedGroup = candidates.some(({ questionNumber, answer }) => {
+      const question = live.questions.find((item) => item.questionNumber === questionNumber);
+      return Boolean(question?.groupNumber) && Array.from(answer.trim()).length > 0;
+    });
+    const invalidSingle = candidates.find(({ questionNumber, answer }) => {
+      const question = live.questions.find((item) => item.questionNumber === questionNumber);
+      if (question?.groupNumber) return false;
       const length = Array.from(answer.trim()).length;
       return length > 2_000 || length < 1;
     });
-    if (invalid) {
+    if (invalidSingle && !attemptedGroup) {
       setMessage("每題答案需為 1 到 2,000 個字元。");
       return;
     }
@@ -309,17 +316,20 @@ export default function StudentBuzzerActivity({ view, pageId, sessionId = pageId
     const isCurrentOperation = () => operationScope.current.key === operation.key &&
       operationScope.current.generation === operation.generation &&
       componentGeneration.current === operation.componentGeneration;
-    const answer = live.questions.find((question) => question.questionNumber === questionNumber)?.ownAnswer?.answer ?? "";
+    const target = live.questions.find((question) => question.questionNumber === questionNumber);
+    const recalledQuestions = target?.groupNumber
+      ? live.questions.filter((question) => question.groupNumber === target.groupNumber)
+      : target ? [target] : [];
     setBusy(true);
     setMessage("");
     try {
       await buzzerActivityApi.recall(pageId, live.roundId, questionNumber, activity.id);
       if (!isCurrentOperation()) return;
-      setDrafts((current) => ({ ...current, [questionNumber]: answer }));
-      setPendingRecalledAnswers((current) => ({ ...current, [questionNumber]: answer }));
+      setDrafts((current) => ({ ...current, ...Object.fromEntries(recalledQuestions.map((question) => [question.questionNumber, question.ownAnswer?.answer ?? ""])) }));
+      setPendingRecalledAnswers((current) => ({ ...current, ...Object.fromEntries(recalledQuestions.map((question) => [question.questionNumber, question.ownAnswer?.answer ?? ""])) }));
       setPendingAcceptedAnswers((current) => {
         const next = { ...current };
-        delete next[questionNumber];
+        for (const question of recalledQuestions) delete next[question.questionNumber];
         return next;
       });
       onRefresh();
@@ -371,6 +381,65 @@ export default function StudentBuzzerActivity({ view, pageId, sessionId = pageId
 
   if (!live) return null;
 
+  const questionUnits = makeQuestionUnits(live.questions);
+  const renderQuestionFields = (question: StudentLiveQuestionDto, forceLocked: boolean) => {
+    const status = question.ownAnswer?.status;
+    const pendingAnswer = pendingAcceptedAnswers[question.questionNumber];
+    const pendingRecall = pendingRecalledAnswers[question.questionNumber];
+    const locallyRecalled = pendingRecall !== undefined && status !== "returned";
+    const locked = forceLocked || status === "returned" || pendingAnswer !== undefined || (!locallyRecalled && (status === "submitted" || !question.canEdit));
+    const draft = drafts[question.questionNumber] ?? "";
+    const answerValue = locallyRecalled
+      ? draft ?? pendingRecall
+      : status === "submitted" || status === "returned"
+      ? question.ownAnswer?.answer ?? ""
+      : pendingAnswer ?? draft;
+    return <section key={question.questionNumber} className="rounded-lg bg-[#f8faf6] p-3">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="font-bold text-[#315c4b]">第 {question.questionNumber} 題</h3>
+        <span className="rounded-full bg-white px-3 py-1 text-xs font-semibold text-[#52665a]">{locallyRecalled ? statusLabel("recalled") : statusLabel(pendingAnswer !== undefined ? "submitted" : status)}</span>
+      </div>
+      <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#31443a]">{question.text}</p>
+      <label className="mt-3 block text-sm font-semibold text-[#40554a]">
+        我的答案
+        <textarea
+          aria-label={`第 ${question.questionNumber} 題答案`}
+          data-answer-field="true"
+          data-question-number={question.questionNumber}
+          className="mt-1 min-h-24 w-full resize-y rounded-lg border border-[#cdd8cd] p-3 text-sm font-normal text-[#20312e] disabled:bg-[#f4f6f2]"
+          value={answerValue}
+          disabled={locked}
+          onFocus={(event) => {
+            answerHadFocus.current = true;
+            focusedAnswerField.current = true;
+            rememberAnswerSelection(question.questionNumber, event.currentTarget);
+          }}
+          onSelect={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
+          onKeyUp={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
+          onMouseUp={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
+          onBlur={(event) => {
+            const next = event.relatedTarget;
+            const anotherAnswerHasFocus = next instanceof HTMLTextAreaElement && next.dataset.answerField === "true";
+            if (anotherAnswerHasFocus || document.visibilityState === "hidden") return;
+            answerHadFocus.current = false;
+            focusedAnswerField.current = false;
+            clearStudentAnswerSelection(pageId, activity.id, live.roundId);
+            if (lastAnswerSelection.current?.questionNumber === question.questionNumber) lastAnswerSelection.current = null;
+          }}
+          onChange={(event) => {
+            setAnswer(question.questionNumber, event.target.value);
+            rememberAnswerSelection(question.questionNumber, event.currentTarget);
+          }}
+        />
+      </label>
+      <p className="mt-1 text-right text-xs text-[#758078]">答案去除前後空白後需為 1 到 2,000 個 Unicode 碼點</p>
+      {question.groupNumber === null && (question.canSubmit && pendingAnswer === undefined || question.canRecall) ? <div className="mt-3 flex flex-wrap gap-2">
+        {question.canSubmit && pendingAnswer === undefined ? <button type="button" disabled={busy || recovering} onClick={() => void submit([question.questionNumber])} className="min-h-10 rounded-lg bg-[#315c4b] px-4 text-sm font-bold text-white disabled:opacity-50">送出本題</button> : null}
+        {question.canRecall ? <button type="button" disabled={busy || recovering} onClick={() => void recall(question.questionNumber)} className="min-h-10 rounded-lg border border-[#cdd8cd] px-4 text-sm font-semibold text-[#456351] disabled:opacity-50">收回並編輯</button> : null}
+      </div> : null}
+    </section>;
+  };
+
   return <StudentFrame groupCode={groupCode}>
     <header className="flex flex-wrap items-center justify-between gap-3 border-b border-[#edf0eb] pb-3">
       <div><p className="text-xs font-bold tracking-[0.14em] text-[#6b806f]">{activity.phase === "paused" ? "搶答已暫停" : "搶答進行中"}</p><h1 className="mt-1 text-2xl font-bold text-[#20312e]">我的答題區</h1></div>
@@ -387,64 +456,21 @@ export default function StudentBuzzerActivity({ view, pageId, sessionId = pageId
       className={"mt-3 rounded-lg px-3 py-2 text-sm " + (message.startsWith("答案已送出") ? "bg-[#edf4ed] text-[#315c4b]" : "bg-[#fff2ec] text-[#8c452b]")}
     >{message}</p> : null}
     <div className="layout-scroll-region mt-3 min-h-0 flex-1 space-y-3 overflow-y-auto overscroll-auto pr-1" aria-label="本輪搶答題目與答案" role="region" tabIndex={0}>
-      {live.questions.map((question) => {
-        const status = question.ownAnswer?.status;
-        const pendingAnswer = pendingAcceptedAnswers[question.questionNumber];
-        const pendingRecall = pendingRecalledAnswers[question.questionNumber];
-        const locallyRecalled = pendingRecall !== undefined && status !== "returned";
-        const locked = status === "returned" || pendingAnswer !== undefined || (!locallyRecalled && (status === "submitted" || !question.canEdit));
-        const draft = drafts[question.questionNumber] ?? "";
-        const answerValue = locallyRecalled
-          ? draft ?? pendingRecall
-          : status === "submitted" || status === "returned"
-          ? question.ownAnswer?.answer ?? ""
-          : pendingAnswer ?? draft;
-        return (
-          <article key={question.questionNumber} className="rounded-xl border border-[#e3e8e0] bg-white p-4">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="font-bold text-[#315c4b]">第 {question.questionNumber} 題</h2>
-              <span className="rounded-full bg-[#f4f6f2] px-3 py-1 text-xs font-semibold text-[#52665a]">{locallyRecalled ? statusLabel("recalled") : statusLabel(pendingAnswer !== undefined ? "submitted" : status)}</span>
-            </div>
-            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-6 text-[#31443a]">{question.text}</p>
-            <label className="mt-3 block text-sm font-semibold text-[#40554a]">
-              我的答案
-              <textarea
-                aria-label={`第 ${question.questionNumber} 題答案`}
-                data-answer-field="true"
-                data-question-number={question.questionNumber}
-                className="mt-1 min-h-24 w-full resize-y rounded-lg border border-[#cdd8cd] p-3 text-sm font-normal text-[#20312e] disabled:bg-[#f4f6f2]"
-                value={answerValue}
-                disabled={locked}
-                onFocus={(event) => {
-                  answerHadFocus.current = true;
-                  focusedAnswerField.current = true;
-                  rememberAnswerSelection(question.questionNumber, event.currentTarget);
-                }}
-                onSelect={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
-                onKeyUp={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
-                onMouseUp={(event) => rememberAnswerSelection(question.questionNumber, event.currentTarget)}
-                onBlur={(event) => {
-                  const next = event.relatedTarget;
-                  const anotherAnswerHasFocus = next instanceof HTMLTextAreaElement && next.dataset.answerField === "true";
-                  if (anotherAnswerHasFocus || document.visibilityState === "hidden") return;
-                  answerHadFocus.current = false;
-                  focusedAnswerField.current = false;
-                  clearStudentAnswerSelection(pageId, activity.id, live.roundId);
-                  if (lastAnswerSelection.current?.questionNumber === question.questionNumber) lastAnswerSelection.current = null;
-                }}
-                onChange={(event) => {
-                  setAnswer(question.questionNumber, event.target.value);
-                  rememberAnswerSelection(question.questionNumber, event.currentTarget);
-                }}
-              />
-            </label>
-            <p className="mt-1 text-right text-xs text-[#758078]">答案去除前後空白後需為 1 到 2,000 個 Unicode 碼點</p>
-            <div className="mt-3 flex flex-wrap gap-2">
-              {question.canSubmit && pendingAnswer === undefined ? <button type="button" disabled={busy || recovering} onClick={() => void submit([question.questionNumber])} className="min-h-10 rounded-lg bg-[#315c4b] px-4 text-sm font-bold text-white disabled:opacity-50">送出本題</button> : null}
-              {question.canRecall ? <button type="button" disabled={busy || recovering} onClick={() => void recall(question.questionNumber)} className="min-h-10 rounded-lg border border-[#cdd8cd] px-4 text-sm font-semibold text-[#456351] disabled:opacity-50">收回並編輯</button> : null}
-            </div>
-          </article>
-        );
+      {questionUnits.map((unit) => {
+        if (unit.groupNumber === null) {
+          const question = unit.questions[0]!;
+          return <article key={`question-${question.questionNumber}`} className="rounded-xl border border-[#e3e8e0] bg-white p-4">{renderQuestionFields(question, false)}</article>;
+        }
+        const lockedByReturn = unit.questions.some((question) => question.ownAnswer?.status === "returned" || question.returned);
+        const canRecallGroup = !lockedByReturn && unit.questions.length > 0 && unit.questions.every((question) => question.canRecall);
+        return <article key={`group-${unit.groupNumber}`} aria-label={`題組 ${unit.groupNumber}`} className="rounded-xl border border-[#b9cfbd] bg-white p-4">
+          <h2 className="font-bold text-[#315c4b]">題組 {unit.groupNumber}</h2>
+          <div className="mt-3 space-y-3">{unit.questions.map((question) => renderQuestionFields(question, lockedByReturn))}</div>
+          {lockedByReturn ? <p role="status" className="mt-3 rounded-lg bg-[#fff2ec] px-3 py-2 text-sm text-[#8c452b]">此題組有答案已被老師退回，無法整組收回或重送。</p> : null}
+          <div className="mt-3 flex flex-wrap gap-2">
+            {canRecallGroup ? <button type="button" disabled={busy || recovering} onClick={() => void recall(unit.questions[0]!.questionNumber)} className="min-h-10 rounded-lg border border-[#cdd8cd] px-4 text-sm font-semibold text-[#456351] disabled:opacity-50">收回題組 {unit.groupNumber} 並編輯</button> : null}
+          </div>
+        </article>;
       })}
     </div>
     <footer className="shrink-0 border-t border-[#edf0eb] pt-3">
@@ -474,6 +500,25 @@ function isLiveActivity(
   activity: StudentBuzzerActivityView["activity"],
 ): activity is Extract<NonNullable<StudentBuzzerActivityView["activity"]>, { phase: "rushing" | "paused" }> {
   return activity?.phase === "rushing" || activity?.phase === "paused";
+}
+
+function makeQuestionUnits(questions: StudentLiveQuestionDto[]): Array<{ groupNumber: string | null; questions: StudentLiveQuestionDto[] }> {
+  const units: Array<{ groupNumber: string | null; questions: StudentLiveQuestionDto[] }> = [];
+  const groupUnits = new Map<string, { groupNumber: string; questions: StudentLiveQuestionDto[] }>();
+  for (const question of questions) {
+    if (question.groupNumber === null) {
+      units.push({ groupNumber: null, questions: [question] });
+      continue;
+    }
+    let unit = groupUnits.get(question.groupNumber);
+    if (!unit) {
+      unit = { groupNumber: question.groupNumber, questions: [] };
+      groupUnits.set(question.groupNumber, unit);
+      units.push(unit);
+    }
+    unit.questions.push(question);
+  }
+  return units;
 }
 
 function getErrorMessage(error: unknown): string {

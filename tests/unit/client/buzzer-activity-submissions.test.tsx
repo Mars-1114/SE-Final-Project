@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { buzzerActivityApi, BuzzerActivityApiError } from "../../../src/client/api/buzzer-activity-api.js";
 import StudentBuzzerActivity from "../../../src/client/components/StudentBuzzerActivity.js";
@@ -20,8 +20,8 @@ function liveView(overrides: Partial<Extract<NonNullable<StudentBuzzerActivityVi
       roundId: "round-1",
       clock,
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
       ],
       ...overrides,
     },
@@ -44,6 +44,155 @@ function deferred<T>() {
 }
 
 describe("student answer controls", () => {
+  it("renders group members together with one shared submit and recall action, while singles keep per-question submission", async () => {
+    const user = userEvent.setup();
+    const submit = vi.spyOn(buzzerActivityApi, "submit").mockResolvedValue({ results: [
+      { questionNumber: "1", status: "accepted" },
+      { questionNumber: "2", status: "accepted" },
+      { questionNumber: "3", status: "accepted" },
+    ] });
+    const groupView = liveView({ questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "3", text: "獨立題", displayOrder: 3, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+    ] });
+    render(<StudentBuzzerActivity view={groupView} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
+
+    const groupCard = screen.getByRole("article", { name: "題組 1" });
+    expect(groupCard).toHaveTextContent("組內第一題");
+    expect(groupCard).toHaveTextContent("組內第二題");
+    expect(within(groupCard).getAllByRole("textbox")).toHaveLength(2);
+    expect(within(groupCard).queryByRole("button", { name: "送出本題" })).not.toBeInTheDocument();
+    expect(within(groupCard).queryByRole("button", { name: /送出題組/ })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "送出本題" })).toBeInTheDocument();
+    expect(screen.queryByText(/排名|順位|rank/i)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText("第 1 題答案"), "第一題答案");
+    await user.type(screen.getByLabelText("第 2 題答案"), "第二題答案");
+    await user.type(screen.getByLabelText("第 3 題答案"), "同批單題答案");
+    await user.click(screen.getByRole("button", { name: "一次送出所有已填答案" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(pageId, "round-1", expect.objectContaining({
+      answers: [
+        { questionNumber: "1", answer: "第一題答案" },
+        { questionNumber: "2", answer: "第二題答案" },
+        { questionNumber: "3", answer: "同批單題答案" },
+      ],
+    })));
+  });
+
+  it("forwards overlength group and standalone answers in a mixed batch while accepting other units", async () => {
+    const user = userEvent.setup();
+    const submit = vi.spyOn(buzzerActivityApi, "submit").mockResolvedValue({ results: [
+      { questionNumber: "1", status: "rejected", code: "INVALID_ANSWER", error: "題組 1 題目 1 的答案過長。" },
+      { questionNumber: "2", status: "rejected", code: "INVALID_ANSWER", error: "題組 1 未完整送出。" },
+      { questionNumber: "3", status: "accepted" },
+      { questionNumber: "4", status: "accepted" },
+      { questionNumber: "5", status: "accepted" },
+      { questionNumber: "6", status: "rejected", code: "INVALID_ANSWER", error: "第 6 題答案去除前後空白後，需為 1 到 2,000 個 Unicode 碼點。" },
+    ] });
+    const groupView = liveView({ questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "3", text: "第二組第一題", displayOrder: 3, groupNumber: "2", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "4", text: "第二組第二題", displayOrder: 4, groupNumber: "2", ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "5", text: "有效單題", displayOrder: 5, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "6", text: "超長單題", displayOrder: 6, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+    ] });
+    render(<StudentBuzzerActivity view={groupView} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
+    const longAnswer = "🙂".repeat(2_001);
+    fireEvent.change(screen.getByLabelText("第 1 題答案"), { target: { value: longAnswer } });
+    fireEvent.change(screen.getByLabelText("第 2 題答案"), { target: { value: "組內有效草稿" } });
+    fireEvent.change(screen.getByLabelText("第 3 題答案"), { target: { value: "第二組有效一" } });
+    fireEvent.change(screen.getByLabelText("第 4 題答案"), { target: { value: "第二組有效二" } });
+    fireEvent.change(screen.getByLabelText("第 5 題答案"), { target: { value: "單題有效答案" } });
+    fireEvent.change(screen.getByLabelText("第 6 題答案"), { target: { value: "🧭".repeat(2_001) } });
+    await user.click(screen.getByRole("button", { name: "一次送出所有已填答案" }));
+
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(pageId, "round-1", expect.objectContaining({
+      answers: [
+        { questionNumber: "1", answer: longAnswer },
+        { questionNumber: "2", answer: "組內有效草稿" },
+        { questionNumber: "3", answer: "第二組有效一" },
+        { questionNumber: "4", answer: "第二組有效二" },
+        { questionNumber: "5", answer: "單題有效答案" },
+        { questionNumber: "6", answer: "🧭".repeat(2_001) },
+      ],
+    })));
+    expect(screen.getByLabelText("第 1 題答案")).toHaveValue(longAnswer);
+    expect(screen.getByLabelText("第 2 題答案")).toHaveValue("組內有效草稿");
+    expect(screen.getByLabelText("第 1 題答案")).toBeEnabled();
+    expect(screen.getByLabelText("第 3 題答案")).toBeDisabled();
+    expect(screen.getByLabelText("第 4 題答案")).toBeDisabled();
+    expect(screen.getByLabelText("第 5 題答案")).toBeDisabled();
+    expect(screen.getByLabelText("第 6 題答案")).toHaveValue("🧭".repeat(2_001));
+    expect(screen.getByLabelText("第 6 題答案")).toBeEnabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("題組 1 題目 1 的答案過長");
+    expect(screen.getByRole("alert")).toHaveTextContent("第 6 題答案");
+  });
+
+  it("recalls and resubmits the whole group once and locks all members when any one is returned", async () => {
+    const user = userEvent.setup();
+    const recall = vi.spyOn(buzzerActivityApi, "recall").mockResolvedValue();
+    const submit = vi.spyOn(buzzerActivityApi, "submit")
+      .mockResolvedValueOnce({ results: [
+        { questionNumber: "1", status: "rejected", code: "INVALID_ANSWER", error: "題組 1 未完整送出：缺少第 2 題答案。" },
+        { questionNumber: "2", status: "rejected", code: "INVALID_ANSWER", error: "題組 1 未完整送出：缺少第 2 題答案。" },
+      ] })
+      .mockResolvedValueOnce({ results: [
+        { questionNumber: "1", status: "accepted" }, { questionNumber: "2", status: "accepted" },
+      ] });
+    const props = { pageId, groupCode: "G01", recovering: false, refreshMessage: null, onRefresh: vi.fn() };
+    const submitted = liveView({ questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: { questionNumber: "1", answer: "原答案一", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: { questionNumber: "2", answer: "原答案二", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+    ] });
+    const { rerender } = render(<StudentBuzzerActivity view={submitted} {...props} />);
+    const recallButton = screen.getByRole("button", { name: "收回題組 1 並編輯" });
+    expect(screen.getAllByRole("button", { name: "收回題組 1 並編輯" })).toHaveLength(1);
+    await user.click(recallButton);
+    await waitFor(() => expect(recall).toHaveBeenCalledWith(pageId, "round-1", "1", "activity-1"));
+    expect(screen.getByLabelText("第 1 題答案")).toHaveValue("原答案一");
+    expect(screen.getByLabelText("第 2 題答案")).toHaveValue("原答案二");
+
+    rerender(<StudentBuzzerActivity view={liveView({ revision: "recalled", questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: { questionNumber: "1", answer: null, status: "recalled" }, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: { questionNumber: "2", answer: null, status: "recalled" }, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+    ] })} {...props} />);
+    fireEvent.change(screen.getByLabelText("第 2 題答案"), { target: { value: "" } });
+    await user.click(screen.getByRole("button", { name: "一次送出所有已填答案" }));
+    await waitFor(() => expect(submit).toHaveBeenNthCalledWith(1, pageId, "round-1", expect.objectContaining({
+      answers: [{ questionNumber: "1", answer: "原答案一" }],
+    })));
+    expect(screen.getByRole("alert")).toHaveTextContent("缺少第 2 題答案");
+    expect(screen.getByLabelText("第 1 題答案")).toHaveValue("原答案一");
+    fireEvent.change(screen.getByLabelText("第 2 題答案"), { target: { value: "原答案二" } });
+    await user.click(screen.getByRole("button", { name: "一次送出所有已填答案" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledWith(pageId, "round-1", expect.objectContaining({
+      answers: [
+        { questionNumber: "1", answer: "原答案一" },
+        { questionNumber: "2", answer: "原答案二" },
+      ],
+    })));
+
+    rerender(<StudentBuzzerActivity view={liveView({ revision: "returned-lock", questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: { questionNumber: "1", answer: "老師退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: { questionNumber: "2", answer: "原答案二", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: false, returned: false },
+    ] })} {...props} />);
+    expect(screen.getByText("此題組有答案已被老師退回，無法整組收回或重送。")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "收回題組 1 並編輯" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /送出題組/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("第 1 題答案")).toBeDisabled();
+    expect(screen.getByLabelText("第 2 題答案")).toBeDisabled();
+
+    rerender(<StudentBuzzerActivity view={liveView({ phase: "paused", revision: "paused-group", questions: [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: false, canRecall: false, returned: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: false, canRecall: false, returned: false },
+    ] })} {...props} />);
+    expect(screen.queryByRole("button", { name: /送出題組/ })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "收回題組 1 並編輯" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("第 1 題答案")).toBeEnabled();
+  });
+
   it("shows only the waiting shell in preparation and the group's own answer plus public winners in ended phases", () => {
     const preparing: StudentBuzzerActivityView = {
       role: "student",
@@ -65,11 +214,11 @@ describe("student answer controls", () => {
         phase: "round-ended",
         questions: [
           {
-            questionNumber: "1", text: "已結束題目", displayOrder: 1,
+            questionNumber: "1", text: "已結束題目", displayOrder: 1, groupNumber: null,
             winner: { questionNumber: "1", answer: "另一組的成功答案", groupCode: "G02" },
             ownAnswer: { questionNumber: "1", answer: "本組退回答案", status: "returned" },
           },
-          { questionNumber: "2", text: "沒有答案的題目", displayOrder: 2, winner: null, ownAnswer: null },
+          { questionNumber: "2", text: "沒有答案的題目", displayOrder: 2, groupNumber: null, winner: null, ownAnswer: null },
         ],
       },
     };
@@ -80,13 +229,13 @@ describe("student answer controls", () => {
     expect(screen.getByText("本組退回答案").parentElement).toHaveTextContent("老師已退回，此題不能再次送出");
     expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /送出|收回/ })).not.toBeInTheDocument();
-    expect(screen.queryByText(/提交組別|順位|剩餘時間/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/提交組別|排名|順位|rank|剩餘時間/i)).not.toBeInTheDocument();
   });
 
   it("renders the authoritative submitted answer in a locked live field", () => {
     const submitted = liveView({
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "伺服器保存答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "伺服器保存答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
       ],
     });
     render(<StudentBuzzerActivity view={submitted} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
@@ -157,8 +306,8 @@ describe("student answer controls", () => {
     rerender(<StudentBuzzerActivity view={liveView({
       revision: "revision-3",
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "第一行\n第二行", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "第一行\n第二行", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
       ],
     })} {...props} />);
     expect(screen.getByLabelText("第 1 題答案")).toHaveValue("第一行\n第二行");
@@ -201,8 +350,8 @@ describe("student answer controls", () => {
     rerender(<StudentBuzzerActivity view={liveView({
       revision: "returned",
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "老師退回的原答案", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "老師退回的原答案", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false },
       ],
     })} {...props} />);
     expect(screen.getByLabelText("第 1 題答案")).toHaveValue("老師退回的原答案");
@@ -273,8 +422,8 @@ describe("student answer controls", () => {
     const refresh = vi.fn();
     const submitted = liveView({
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "已送答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "已送答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
       ],
     });
     const { rerender } = render(<StudentBuzzerActivity view={submitted} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={refresh} />);
@@ -293,8 +442,8 @@ describe("student answer controls", () => {
     rerender(<StudentBuzzerActivity view={liveView({
       revision: "recalled",
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: null, status: "recalled" }, canEdit: true, canSubmit: true, canRecall: false, returned: false },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: null, status: "recalled" }, canEdit: true, canSubmit: true, canRecall: false, returned: false },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
       ],
     })} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={refresh} />);
     expect(screen.getByLabelText("第 1 題答案")).toHaveValue("收回後修改");
@@ -302,8 +451,8 @@ describe("student answer controls", () => {
     rerender(<StudentBuzzerActivity view={liveView({
       revision: "returned-after-recall",
       questions: [
-        { questionNumber: "1", text: "題目一", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "老師退回的答案", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
-        { questionNumber: "2", text: "題目二", displayOrder: 2, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "1", text: "題目一", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "老師退回的答案", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "2", text: "題目二", displayOrder: 2, groupNumber: null, ownAnswer: { questionNumber: "2", answer: "被退回", status: "returned" }, canEdit: false, canSubmit: false, canRecall: false, returned: true },
       ],
     })} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={refresh} />);
     expect(screen.getByLabelText("第 1 題答案")).toHaveValue("老師退回的答案");
@@ -418,7 +567,7 @@ describe("student answer controls", () => {
     const props = { pageId, groupCode: "G01", recovering: false, refreshMessage: null, onRefresh: refresh };
     const oldView = liveView({
       questions: [
-        { questionNumber: "1", text: "舊題目", displayOrder: 1, ownAnswer: { questionNumber: "1", answer: "舊活動已送答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
+        { questionNumber: "1", text: "舊題目", displayOrder: 1, groupNumber: null, ownAnswer: { questionNumber: "1", answer: "舊活動已送答案", status: "submitted" }, canEdit: false, canSubmit: false, canRecall: true, returned: false },
       ],
     });
     const { rerender } = render(<StudentBuzzerActivity view={oldView} {...props} />);

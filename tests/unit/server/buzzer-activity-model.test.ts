@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { BuzzerActivityModelError, createBuzzerActivity, createRound, isBuzzerActivityRecord } from "../../../src/server/buzzer-activity/activity-model.js";
-import { makeGuidedNotesFixture } from "./buzzer-activity-fixtures.js";
+import { makeGuidedNotesFixture, makeLegacySingleQuestionActivityFixture, makeQuestionGroupsGuidedNotesFixture } from "./buzzer-activity-fixtures.js";
 
 describe("buzzer activity model", () => {
   it.each([undefined, null, [], ["1", "1"], ["999"], ["1", "2"]])(
@@ -79,5 +79,30 @@ describe("buzzer activity model", () => {
       ...activityWithLegacy,
       rounds: [{ ...started.round, submissions: [{ ...legacy, receiveOrder: -1 }] }],
     })).toBe(false);
+  });
+
+  it("copies group metadata into new activity snapshots and keeps legacy missing metadata standalone", () => {
+    const activity = createBuzzerActivity(makeQuestionGroupsGuidedNotesFixture(), 100);
+    expect(activity.questionSnapshot.map((question) => question.groupNumber)).toEqual(["1", "1", "2", "2", null, null]);
+    expect(isBuzzerActivityRecord(activity)).toBe(true);
+
+    const legacy = makeLegacySingleQuestionActivityFixture();
+    expect(legacy.questionSnapshot.every((question) => !Object.hasOwn(question, "groupNumber"))).toBe(true);
+    expect(isBuzzerActivityRecord(legacy)).toBe(true);
+    expect(createRound(legacy, ["1"], 1, 200).round.questionNumbers).toEqual(["1"]);
+  });
+
+  it("preserves caller order for a round containing standalone questions only", () => {
+    const activity = createBuzzerActivity(makeGuidedNotesFixture(3), 100);
+    expect(createRound(activity, ["3", "1"], 1, 200).round.questionNumbers).toEqual(["3", "1"]);
+  });
+
+  it("keeps worksheet order when a group spans questions around a standalone question", () => {
+    const note = makeGuidedNotesFixture(3);
+    note.questions = note.questions.map((question) => question.number === "1" || question.number === "3"
+      ? { ...question, groupNumber: "1" }
+      : question);
+    const activity = createBuzzerActivity(note, 100);
+    expect(createRound(activity, ["2", "3", "1"], 1, 200).round.questionNumbers).toEqual(["1", "2", "3"]);
   });
 });

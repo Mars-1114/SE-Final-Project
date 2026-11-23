@@ -17,7 +17,7 @@ function teacherActivity(phase: TeacherActivityRecordDto["phase"]): TeacherActiv
     id: "activity-1", revision: "revision-1", phaseRevision: "phase-revision-1",
     guidedNotesName: "長內容教材",
     phase,
-    questions: questionNumbers.map((questionNumber, index) => ({ questionNumber, text: "長題目內容 ".repeat(80), displayOrder: index + 1, used: ended || live, selected: live && index === 0 })),
+    questions: questionNumbers.map((questionNumber, index) => ({ questionNumber, text: "長題目內容 ".repeat(80), displayOrder: index + 1, groupNumber: null, used: ended || live, selected: live && index === 0 })),
     usedQuestionNumbers: live || ended ? questionNumbers : [],
     currentRoundId: live ? "round-1" : null,
     rounds: live || ended ? [{
@@ -78,7 +78,10 @@ describe("buzzer activity overflow regions", () => {
         activity: {
           id: "activity-1", revision: phase, phase, roundId: "round-1",
           clock: { remainingTimeMs: 10_000, projectionFloorMs: 10_000, projectedAt: Date.now(), storageBlocked: false },
-          questions: [{ questionNumber: "1", text: "長題目內容 ".repeat(80), displayOrder: 1, ownAnswer: null, canEdit: true, canSubmit: true, canRecall: false, returned: false }],
+          questions: [
+            { questionNumber: "1", text: "長題目內容 ".repeat(80), displayOrder: 1, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: phase === "rushing", canRecall: false, returned: false },
+            { questionNumber: "2", text: "第二個長題目內容 ".repeat(80), displayOrder: 2, groupNumber: "1", ownAnswer: null, canEdit: true, canSubmit: phase === "rushing", canRecall: false, returned: false },
+          ],
         },
       };
       const rendered = render(<StudentBuzzerActivity view={view} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={() => undefined} />);
@@ -87,13 +90,17 @@ describe("buzzer activity overflow regions", () => {
       expect(region.className).toContain("overflow-y-auto");
       expect(region.closest("section")).toHaveClass("h-full", "min-h-0");
       expect(screen.getByLabelText("第 1 題答案")).toBeInTheDocument();
+      expect(screen.getByLabelText("第 2 題答案")).toBeInTheDocument();
+      const groupCard = screen.getByRole("article", { name: "題組 1" });
+      expect(groupCard).toHaveTextContent("第二個長題目內容");
+      expect(groupCard.className).toContain("p-4");
       rendered.unmount();
     }
 
     for (const phase of ["round-ended", "finished"] as const) {
       const ended = {
         role: "student" as const,
-        activity: { id: "activity-1", revision: phase, phase, questions: [{ questionNumber: "1", text: "長題目內容", displayOrder: 1, winner: { questionNumber: "1", answer: "長答案內容 ".repeat(300), groupCode: "G02" }, ownAnswer: null }] },
+        activity: { id: "activity-1", revision: phase, phase, questions: [{ questionNumber: "1", text: "長題目內容", displayOrder: 1, groupNumber: null, winner: { questionNumber: "1", answer: "長答案內容 ".repeat(300), groupCode: "G02" }, ownAnswer: null }] },
       };
       const resultView = render(<StudentBuzzerActivity view={ended} pageId={pageId} groupCode="G01" recovering={false} refreshMessage={null} onRefresh={() => undefined} />);
       const results = screen.getByRole("region", { name: "搶答成功答案與組別" });

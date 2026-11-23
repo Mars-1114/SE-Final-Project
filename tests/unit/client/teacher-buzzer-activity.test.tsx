@@ -23,8 +23,8 @@ function activity(phase: TeacherActivityRecordDto["phase"] = "preparing"): Teach
     guidedNotesName: "合成教材",
     phase,
     questions: [
-      { questionNumber: "1", text: "可選題目", displayOrder: 1, used: false, selected: phase !== "preparing" },
-      { questionNumber: "2", text: "已用題目", displayOrder: 2, used: true, selected: false },
+      { questionNumber: "1", text: "可選題目", displayOrder: 1, groupNumber: null, used: false, selected: phase !== "preparing" },
+      { questionNumber: "2", text: "已用題目", displayOrder: 2, groupNumber: null, used: true, selected: false },
     ],
     usedQuestionNumbers: phase === "preparing" ? ["2"] : ["1", "2"],
     currentRoundId: phase === "preparing" ? null : "round-1",
@@ -55,6 +55,35 @@ beforeEach(() => {
 });
 
 describe("teacher buzzer activity controls", () => {
+  it("selects and clears a group as one unit and sends its members with a standalone question", async () => {
+    const user = userEvent.setup();
+    const grouped = activity();
+    grouped.questions = [
+      { questionNumber: "1", text: "組內第一題", displayOrder: 1, groupNumber: "1", used: false, selected: false },
+      { questionNumber: "2", text: "組內第二題", displayOrder: 2, groupNumber: "1", used: false, selected: false },
+      { questionNumber: "3", text: "獨立題", displayOrder: 3, groupNumber: null, used: false, selected: false },
+    ];
+    grouped.usedQuestionNumbers = [];
+    const startRound = vi.spyOn(buzzerActivityApi, "startRound").mockResolvedValue({ role: "teacher", activity: activity("rushing") });
+    render(<TeacherBuzzerActivity activity={grouped} pageId={pageId} recovering={false} refreshMessage={null} onRefresh={vi.fn()} />);
+
+    const group = screen.getByRole("checkbox", { name: "選擇題組 1（2 題）" });
+    await user.click(group);
+    expect(group).toBeChecked();
+    await user.click(group);
+    expect(group).not.toBeChecked();
+    await user.click(group);
+    await user.click(screen.getByRole("checkbox", { name: "選擇第 3 題" }));
+    await user.click(screen.getByRole("button", { name: "開始搶答" }));
+
+    await waitFor(() => expect(startRound).toHaveBeenCalledWith(pageId, {
+      activityId: "activity-1",
+      expectedPhaseRevision: "phase-revision-1",
+      questionNumbers: ["1", "2", "3"],
+      durationMinutes: 5,
+    }));
+  });
+
   it.each([
     ["preparing", "準備階段控制", "開始搶答"],
     ["rushing", "本輪控制", "暫停"],

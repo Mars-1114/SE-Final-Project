@@ -287,13 +287,29 @@ export class BuzzerActivityService {
         if (!round) throw failure(404, "ROUND_NOT_FOUND", "找不到這一輪搶答。");
         validateRoundAdmission(activity, round, reservation, receiveClock, deadlineAt);
         const groupCode = identity.groupId!;
-        const records = round.submissions.filter((item) => item.groupCode === groupCode && item.questionNumber === questionNumber);
-        const latest = records[records.length - 1];
-        if (latest?.status === "returned") throw failure(409, "ANSWER_RETURNED", "老師已退回此題，無法再次送出或收回。");
-        if (!latest || latest.status !== "submitted") throw failure(409, "SUBMISSION_CLOSED", "目前沒有可收回的已送出答案。");
+        const question = activity.questionSnapshot.find((item) => item.questionNumber === questionNumber);
+        const groupedQuestionNumbers = question?.groupNumber
+          ? round.questionNumbers.filter((number) => activity.questionSnapshot.some((item) => item.questionNumber === number && item.groupNumber === question.groupNumber))
+          : [questionNumber];
+        const latestByQuestion = new Map<string, GroupSubmission>();
+        for (const submission of round.submissions) {
+          if (submission.groupCode === groupCode) latestByQuestion.set(submission.questionNumber, submission);
+        }
+        const latestGroup = groupedQuestionNumbers.map((number) => latestByQuestion.get(number));
+        if (latestGroup.some((latest) => latest?.status === "returned")) {
+          throw failure(409, "ANSWER_RETURNED", question?.groupNumber
+            ? `題組 ${question.groupNumber} 有答案已被老師退回，無法整組收回或重送。`
+            : "老師已退回此題，無法再次送出或收回。");
+        }
+        if (latestGroup.some((latest) => !latest || latest.status !== "submitted")) {
+          throw failure(409, "SUBMISSION_CLOSED", question?.groupNumber
+            ? `題組 ${question.groupNumber} 尚未完整送出，無法整組收回。`
+            : "目前沒有可收回的已送出答案。");
+        }
+        const latestIds = new Set(latestGroup.map((latest) => latest!.id));
         const nextRound: BuzzerRound = {
           ...round,
-          submissions: round.submissions.map((item) => item.id === latest.id
+          submissions: round.submissions.map((item) => latestIds.has(item.id)
             ? { ...item, status: "recalled" as const, answerText: null, recalledAt: new Date(receivedAtWall).toISOString() }
             : item),
         };
@@ -478,23 +494,96 @@ export class BuzzerActivityService {
       for (const submission of round.submissions) {
         if (submission.groupCode === groupCode) latestByQuestion.set(submission.questionNumber, submission);
       }
-      const outcomes = orderedAnswers.map(({ questionNumber }) => {
-        const previous = latestByQuestion.get(questionNumber);
-        if (previous?.status === "returned") return rejectedResult(questionNumber, "ANSWER_RETURNED", "老師已退回此題，無法再次送出。");
-        if (previous?.status === "submitted") return rejectedResult(questionNumber, "ANSWER_ALREADY_SUBMITTED", "此題已送出，請先收回答案再編輯。");
-        return { questionNumber, status: "accepted" as const };
+      const suppliedByQuestion = new Map(orderedAnswers.map((answer) => [answer.questionNumber, answer]));
+      const questionByNumber = new Map(activity.questionSnapshot.map((question) => [question.questionNumber, question]));
+      const groupMembers = new Map<string, string[]>();
+      for (const questionNumber of round.questionNumbers) {
+        const groupNumber = questionByNumber.get(questionNumber)?.groupNumber;
+        if (!groupNumber) continue;
+        const members = groupMembers.get(groupNumber) ?? [];
+        members.push(questionNumber);
+        groupMembers.set(groupNumber, members);
+      }
+      const groupedQuestionNumbers = new Set([...groupMembers.values()].flat());
+      const outcomeByQuestion = new Map<string, BuzzerSubmissionReceiptItem>();
+      let attemptedUnitCount = 0;
+      let attemptedGroupCount = 0;
+
+      for (const [groupNumber, members] of groupMembers) {
+        const hasNonblankAnswer = members.some((questionNumber) => (suppliedByQuestion.get(questionNumber)?.answer.trim().length ?? 0) > 0);
+        if (!hasNonblankAnswer) continue;
+        attemptedUnitCount += 1;
+        attemptedGroupCount += 1;
+        const missing = members.filter((questionNumber) => !suppliedByQuestion.has(questionNumber));
+        const blank = members.filter((questionNumber) => suppliedByQuestion.has(questionNumber) && suppliedByQuestion.get(questionNumber)!.answer.trim().length === 0);
+        const overlong = members.filter((questionNumber) => suppliedByQuestion.has(questionNumber) && Array.from(suppliedByQuestion.get(questionNumber)!.answer.trim()).length > 2_000);
+        const returnedMember = members.find((questionNumber) => latestByQuestion.get(questionNumber)?.status === "returned");
+        const submittedMember = members.find((questionNumber) => latestByQuestion.get(questionNumber)?.status === "submitted");
+        const groupInvalid = missing.length > 0 || blank.length > 0 || overlong.length > 0;
+        const groupStateInvalid = returnedMember !== undefined || submittedMember !== undefined;
+        if (groupInvalid || groupStateInvalid) {
+          for (const questionNumber of members) {
+            let code: BuzzerActivityErrorCode = "INVALID_ANSWER";
+            let error = `題組 ${groupNumber} 有成員答案無效，整組未送出。`;
+            if (returnedMember) {
+              code = "ANSWER_RETURNED";
+              error = `題組 ${groupNumber} 的第 ${returnedMember} 題已被老師退回，無法整組重送。`;
+            } else if (submittedMember) {
+              code = "ANSWER_ALREADY_SUBMITTED";
+              error = `題組 ${groupNumber} 的第 ${submittedMember} 題已送出，請先整組收回。`;
+            } else if (missing.includes(questionNumber)) {
+              error = `題組 ${groupNumber} 未完整送出：缺少第 ${questionNumber} 題答案。`;
+            } else if (blank.includes(questionNumber)) {
+              error = `題組 ${groupNumber} 第 ${questionNumber} 題答案不可空白。`;
+            } else if (overlong.includes(questionNumber)) {
+              error = `題組 ${groupNumber} 第 ${questionNumber} 題答案超過 2,000 個 Unicode 碼點。`;
+            }
+            outcomeByQuestion.set(questionNumber, { questionNumber, status: "rejected", code, error });
+          }
+        } else {
+          for (const questionNumber of members) outcomeByQuestion.set(questionNumber, { questionNumber, status: "accepted" });
+        }
+      }
+
+      for (const answer of orderedAnswers) {
+        if (groupedQuestionNumbers.has(answer.questionNumber)) continue;
+        const length = Array.from(answer.answer.trim()).length;
+        if (length < 1 || length > 2_000) {
+          if (attemptedGroupCount === 0) {
+            throw failure(400, "INVALID_ANSWER", "每題答案去除前後空白後，需為 1 到 2,000 個 Unicode 碼點。");
+          }
+          outcomeByQuestion.set(answer.questionNumber, rejectedResult(
+            answer.questionNumber,
+            "INVALID_ANSWER",
+            `第 ${answer.questionNumber} 題答案去除前後空白後，需為 1 到 2,000 個 Unicode 碼點。`,
+          ));
+          attemptedUnitCount += 1;
+          continue;
+        }
+        attemptedUnitCount += 1;
+        const previous = latestByQuestion.get(answer.questionNumber);
+        if (previous?.status === "returned") outcomeByQuestion.set(answer.questionNumber, rejectedResult(answer.questionNumber, "ANSWER_RETURNED", "老師已退回此題，無法再次送出。"));
+        else if (previous?.status === "submitted") outcomeByQuestion.set(answer.questionNumber, rejectedResult(answer.questionNumber, "ANSWER_ALREADY_SUBMITTED", "此題已送出，請先收回答案再編輯。"));
+        else outcomeByQuestion.set(answer.questionNumber, { questionNumber: answer.questionNumber, status: "accepted" });
+      }
+      if (attemptedUnitCount === 0) throw failure(400, "INVALID_ANSWER", "至少填寫一個答案再送出；空白題組會略過。");
+      const outcomes = round.questionNumbers.flatMap((questionNumber) => {
+        const outcome = outcomeByQuestion.get(questionNumber);
+        return outcome ? [outcome] : [];
       });
       const eligible = new Set(outcomes.filter((item) => item.status === "accepted").map((item) => item.questionNumber));
       if (eligible.size === 0) {
         const first = outcomes.find((item) => item.status === "rejected")!;
-        throw new BuzzerActivityServiceError(409, first.code!, first.error!, outcomes);
+        const status = first.code === "INVALID_ANSWER" ? 400 : 409;
+        throw new BuzzerActivityServiceError(status, first.code!, first.error!, outcomes);
       }
 
-      let workingActivity = activity;
       const submissions: GroupSubmission[] = [];
       const receiveOrder = nextReceiveOrder(activity);
+      let rankingActivity = activity;
       for (const answer of orderedAnswers) {
         if (!eligible.has(answer.questionNumber)) continue;
+        const successfulCountSnapshot = countSuccessfulAnswers(rankingActivity, groupCode);
         const submission: GroupSubmission = {
           id: randomUUID(),
           operationId: request.operationId,
@@ -506,14 +595,19 @@ export class BuzzerActivityService {
           receiveSequence: reservation.receiveSequence,
           receiveOrder,
           remainingTimeAtReceiveMs: receiveClock?.remainingTimeMs ?? round.remainingAtCheckpointMs,
-          successfulCountSnapshot: countSuccessfulAnswers(workingActivity, groupCode),
+          successfulCountSnapshot,
           status: "submitted",
           recalledAt: null,
           returnedAt: null,
         };
         submissions.push(submission);
-        const workingRound = { ...round, submissions: [...round.submissions, ...submissions] };
-        workingActivity = { ...workingActivity, rounds: workingActivity.rounds.map((item) => item.id === roundId ? workingRound : item) };
+        const rankingRound = rankingActivity.rounds.find((candidate) => candidate.id === roundId)!;
+        rankingActivity = {
+          ...rankingActivity,
+          rounds: rankingActivity.rounds.map((candidate) => candidate.id === roundId
+            ? { ...rankingRound, submissions: [...rankingRound.submissions, submission] }
+            : candidate),
+        };
       }
       const operation = {
         operationId: request.operationId,
@@ -559,6 +653,7 @@ export class BuzzerActivityService {
       phase: activity.phase,
       questions: activity.questionSnapshot.map((question) => ({
         ...question,
+        groupNumber: question.groupNumber ?? null,
         used: activity.usedQuestionNumbers.includes(question.questionNumber),
         selected: selectedQuestionNumbers.has(question.questionNumber),
       })),
@@ -623,6 +718,10 @@ export class BuzzerActivityService {
       const round = findCurrentRound(activity);
       if (!round) return { id: activity.id, revision: activity.revision, phase: "preparing", waitMessage: "請稍候，老師正在準備搶答題目。" };
       const clock = this.clockFor(round);
+      const latestByQuestion = new Map<string, GroupSubmission>();
+      for (const submission of round.submissions) {
+        if (submission.groupCode === groupCode) latestByQuestion.set(submission.questionNumber, submission);
+      }
       return {
         id: activity.id,
         revision: activity.revision,
@@ -635,12 +734,20 @@ export class BuzzerActivityService {
           const own = records[records.length - 1];
           const isReturned = own?.status === "returned";
           const isSubmitted = own?.status === "submitted";
+          const groupMembers = question.groupNumber
+            ? round.questionNumbers.filter((number) => activity.questionSnapshot.some((item) => item.questionNumber === number && item.groupNumber === question.groupNumber))
+            : [questionNumber];
+          const groupHasReturned = Boolean(question.groupNumber) && groupMembers.some((number) => latestByQuestion.get(number)?.status === "returned");
+          const groupHasSubmitted = Boolean(question.groupNumber) && groupMembers.some((number) => latestByQuestion.get(number)?.status === "submitted");
+          const groupFullySubmitted = Boolean(question.groupNumber) && groupMembers.length > 0 && groupMembers.every((number) => latestByQuestion.get(number)?.status === "submitted");
+          const groupLocked = groupHasReturned || groupHasSubmitted;
           return {
             ...question,
+            groupNumber: question.groupNumber ?? null,
             ownAnswer: own ? { questionNumber, answer: own.status === "recalled" ? null : own.answerText, status: own.status } : null,
-            canEdit: !isReturned && !isSubmitted,
-            canSubmit: activity.phase === "rushing" && !isReturned && !isSubmitted && !clock.storageBlocked && clock.remainingTimeMs > 0,
-            canRecall: activity.phase === "rushing" && isSubmitted && !clock.storageBlocked,
+            canEdit: question.groupNumber ? !groupLocked : !isReturned && !isSubmitted,
+            canSubmit: activity.phase === "rushing" && !(question.groupNumber ? groupLocked : isReturned || isSubmitted) && !clock.storageBlocked && clock.remainingTimeMs > 0,
+            canRecall: activity.phase === "rushing" && (question.groupNumber ? groupFullySubmitted && !groupHasReturned : isSubmitted) && !clock.storageBlocked,
             returned: isReturned,
           };
         }),
@@ -662,6 +769,7 @@ export class BuzzerActivityService {
           questionNumber: question.questionNumber,
           text: question.text,
           displayOrder: question.displayOrder,
+          groupNumber: question.groupNumber ?? null,
           winner: winner?.answerText ? { questionNumber: question.questionNumber, answer: winner.answerText, groupCode: winner.groupCode } : null,
           ownAnswer: own && own.status !== "recalled" && own.answerText !== null
             ? { questionNumber: question.questionNumber, answer: own.answerText, status: own.status }
@@ -831,8 +939,6 @@ function validateSubmissionRequest(value: unknown): SubmitBuzzerAnswersRequest {
       throw failure(400, "INVALID_ACTIVITY_REQUEST", "送出資料格式無效，請重新確認。");
     }
     const answer = entry.answer.trim();
-    const length = Array.from(answer).length;
-    if (length < 1 || length > 2_000) throw failure(400, "INVALID_ANSWER", "每題答案去除前後空白後，需為 1 到 2,000 個 Unicode 碼點。");
     seen.add(entry.questionNumber);
     answers.push({ questionNumber: entry.questionNumber, answer });
   }
@@ -894,7 +1000,7 @@ function orderAnswers(
 
 function rejectedResult(
   questionNumber: string,
-  code: "ANSWER_ALREADY_SUBMITTED" | "ANSWER_RETURNED",
+  code: "ANSWER_ALREADY_SUBMITTED" | "ANSWER_RETURNED" | "INVALID_ANSWER",
   error: string,
 ): BuzzerSubmissionReceiptItem {
   return { questionNumber, status: "rejected", code, error };

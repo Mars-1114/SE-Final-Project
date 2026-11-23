@@ -3,11 +3,13 @@ import { afterEach, describe, expect, it } from "vitest";
 import { createApp } from "../../src/server/app.js";
 import { createDemoRoster } from "../../src/server/accounts/demo-roster.js";
 import { ActivityClock } from "../../src/server/buzzer-activity/activity-clock.js";
+import type { BuzzerActivityRecord } from "../../src/server/buzzer-activity/activity-model.js";
 import { createBuzzerActivityRouter } from "../../src/server/buzzer-activity/buzzer-activity-routes.js";
 import { BuzzerActivityService } from "../../src/server/buzzer-activity/buzzer-activity-service.js";
 import { ClassroomMutationCoordinator } from "../../src/server/classroom-mutation-coordinator.js";
 import { SessionRegistry } from "../../src/server/sessions/session-registry.js";
-import { makeClassroomAggregate } from "../unit/server/buzzer-activity-fixtures.js";
+import { makeClassroomAggregate, makeQuestionGroupsGuidedNotesFixture } from "../unit/server/buzzer-activity-fixtures.js";
+import type { CurrentGuidedNotesRecord } from "../../src/server/guided-notes/encrypted-guided-notes-store.js";
 import { createActivityTestPrincipal, createActivityTestWorkspace, serveActivityTestApp } from "./buzzer-activity-harness.js";
 import type { StudentBuzzerActivityView } from "../../src/shared/buzzer-activity-contracts.js";
 
@@ -15,10 +17,10 @@ const workspaces: Awaited<ReturnType<typeof createActivityTestWorkspace>>[] = []
 const servers: Awaited<ReturnType<typeof serveActivityTestApp>>[] = [];
 const activityServices: BuzzerActivityService[] = [];
 
-async function setup(questionNumbers = ["1", "2", "3"]) {
+async function setup(questionNumbers = ["1", "2", "3"], note?: CurrentGuidedNotesRecord) {
   const workspace = await createActivityTestWorkspace();
   workspaces.push(workspace);
-  await workspace.store.saveAggregate(makeClassroomAggregate());
+  await workspace.store.saveAggregate(makeClassroomAggregate(note));
   const sessions = new SessionRegistry();
   const teacher = createActivityTestPrincipal(sessions, "teacher");
   const g01 = createActivityTestPrincipal(sessions, "student", "G01");
@@ -68,6 +70,95 @@ afterEach(async () => {
 });
 
 describe("Buzzer Activity submission API", () => {
+  it("rejects an invalid group atomically while accepting other complete groups and standalone answers", async () => {
+    const test = await setup(["1", "2", "3", "4", "5", "6"], makeQuestionGroupsGuidedNotesFixture());
+    const roundPath = "/current/rounds/" + test.roundId + "/submissions";
+    const before = await test.workspace.store.readAggregate();
+    const invalidMember = "😀".repeat(2_001);
+    const requestBody = {
+      activityId: test.activity.id,
+      operationId: "mixed-group-length",
+      answers: [
+        { questionNumber: "1", answer: invalidMember },
+        { questionNumber: "2", answer: "同組另一題" },
+        { questionNumber: "3", answer: "第二組第一題" },
+        { questionNumber: "4", answer: "第二組第二題" },
+        { questionNumber: "5", answer: "獨立題答案" },
+        { questionNumber: "6", answer: invalidMember },
+      ],
+    };
+    const response = await test.server.request(test.g01, roundPath, {
+      method: "POST",
+      body: JSON.stringify(requestBody),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ results: [
+      { questionNumber: "1", status: "rejected", code: "INVALID_ANSWER", error: expect.stringContaining("第 1 題答案超過") },
+      { questionNumber: "2", status: "rejected", code: "INVALID_ANSWER" },
+      { questionNumber: "3", status: "accepted" },
+      { questionNumber: "4", status: "accepted" },
+      { questionNumber: "5", status: "accepted" },
+      { questionNumber: "6", status: "rejected", code: "INVALID_ANSWER", error: expect.stringContaining("第 6 題答案") },
+    ] });
+    const after = await test.workspace.store.readAggregate();
+    expect(after).not.toEqual(before);
+    const savedRound = (after.activities[0] as BuzzerActivityRecord).rounds[0]!;
+    expect(savedRound.submissions.map((item) => item.questionNumber)).toEqual(["3", "4", "5"]);
+    expect(savedRound.submissions.map((item) => item.receivedAt)).toEqual([
+      savedRound.submissions[0]!.receivedAt,
+      savedRound.submissions[0]!.receivedAt,
+      savedRound.submissions[0]!.receivedAt,
+    ]);
+    expect(savedRound.operations[0]!.questionNumbers).toEqual(["3", "4", "5"]);
+    const replay = await test.server.request(test.g01, roundPath, { method: "POST", body: JSON.stringify(requestBody) });
+    expect(replay.status).toBe(200);
+    expect(await replay.json()).toMatchObject({ results: [
+      { questionNumber: "1", status: "rejected" },
+      { questionNumber: "2", status: "rejected" },
+      { questionNumber: "3", status: "accepted" },
+      { questionNumber: "4", status: "accepted" },
+      { questionNumber: "5", status: "accepted" },
+      { questionNumber: "6", status: "rejected" },
+    ] });
+    expect(await test.workspace.store.readAggregate()).toEqual(after);
+
+    const g01View = await (await test.server.request(test.g01, "/current")).json() as StudentBuzzerActivityView;
+    const g02View = await (await test.server.request(test.g02, "/current")).json() as StudentBuzzerActivityView;
+    if (!g01View.activity || g01View.activity.phase !== "rushing" || !g02View.activity || g02View.activity.phase !== "rushing") {
+      throw new Error("Expected both groups to receive the current live round.");
+    }
+    expect(g01View.activity.questions.find((question) => question.questionNumber === "3")?.ownAnswer).toMatchObject({ answer: "第二組第一題" });
+    expect(g02View.activity.questions.every((question) => question.ownAnswer === null)).toBe(true);
+    expect(JSON.stringify(g01View)).not.toMatch(/rank|submittedGroupCounts|G02/);
+  });
+
+  it("returns missing member numbers while accepting other units in a mixed incomplete-group batch", async () => {
+    const test = await setup(["1", "2", "3", "4", "5"], makeQuestionGroupsGuidedNotesFixture());
+    const response = await test.server.request(test.g01, `/current/rounds/${test.roundId}/submissions`, {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: test.activity.id,
+        operationId: "mixed-incomplete-group",
+        answers: [
+          { questionNumber: "1", answer: "只填組一第一題" },
+          { questionNumber: "3", answer: "組二第一題" },
+          { questionNumber: "4", answer: "組二第二題" },
+          { questionNumber: "5", answer: "獨立題" },
+        ],
+      }),
+    });
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ results: [
+      { questionNumber: "1", status: "rejected", code: "INVALID_ANSWER" },
+      { questionNumber: "2", status: "rejected", code: "INVALID_ANSWER", error: expect.stringContaining("缺少第 2 題") },
+      { questionNumber: "3", status: "accepted" },
+      { questionNumber: "4", status: "accepted" },
+      { questionNumber: "5", status: "accepted" },
+    ] });
+    const savedActivity = (await test.workspace.store.readAggregate()).activities[0] as BuzzerActivityRecord;
+    expect(savedActivity.rounds[0]!.submissions.map((item) => item.questionNumber)).toEqual(["3", "4", "5"]);
+  });
+
   it("atomically commits an eligible batch subset, orders its receipt, and replays idempotently", async () => {
     const test = await setup();
     const roundPath = "/current/rounds/" + test.roundId + "/submissions";

@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { BuzzerClockDto, TeacherActivityRecordDto } from "../../shared/buzzer-activity-contracts.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { BuzzerClockDto, TeacherActivityQuestionDto, TeacherActivityRecordDto } from "../../shared/buzzer-activity-contracts.js";
 import type { BuzzerResultsExportResponse, BuzzerResultsExportStatusResponse } from "../../shared/buzzer-results-export-contracts.js";
 import { BuzzerActivityApiError, buzzerActivityApi } from "../api/buzzer-activity-api.js";
 import { authorizeOriginalSheet } from "../buzzer-activity/google-sheets-authorization.js";
@@ -11,6 +11,11 @@ interface TeacherBuzzerActivityProps {
   recovering: boolean;
   refreshMessage: string | null;
   onRefresh: () => void;
+}
+
+interface QuestionSelectionUnit {
+  groupNumber: string | null;
+  questions: TeacherActivityQuestionDto[];
 }
 
 export default function TeacherBuzzerActivity({ activity, pageId, recovering, refreshMessage, onRefresh }: TeacherBuzzerActivityProps) {
@@ -41,6 +46,24 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
   const currentExportContextKey = useRef(exportContextKey);
   currentExportContextKey.current = exportContextKey;
   const refreshStatusRef = useRef<() => Promise<BuzzerResultsExportStatusResponse | null>>(async () => null);
+  const questionSelectionUnits = useMemo<QuestionSelectionUnit[]>(() => {
+    const units: QuestionSelectionUnit[] = [];
+    const groups = new Map<string, QuestionSelectionUnit>();
+    for (const question of activity?.questions ?? []) {
+      if (question.groupNumber === null) {
+        units.push({ groupNumber: null, questions: [question] });
+        continue;
+      }
+      let group = groups.get(question.groupNumber);
+      if (!group) {
+        group = { groupNumber: question.groupNumber, questions: [] };
+        groups.set(question.groupNumber, group);
+        units.push(group);
+      }
+      group.questions.push(question);
+    }
+    return units;
+  }, [activity?.questions]);
 
   const refreshExportStatus = useCallback(async () => {
     const contextKey = JSON.stringify([pageId, activity?.id ?? null, activity?.revision ?? null]);
@@ -154,8 +177,14 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
   const exportActionUnavailable = busy || exportBusy || recovering || !exportStatusFresh || currentExportStatusMessage !== "" ||
     (currentExportStatus?.writeSettlement === "pending" && !currentExportStatus.recoverableOperation);
 
-  const toggleQuestion = (number: string) => {
-    setSelected((current) => current.includes(number) ? current.filter((value) => value !== number) : [...current, number]);
+  const toggleSelectionUnit = (unit: QuestionSelectionUnit) => {
+    const numbers = unit.questions.map((question) => question.questionNumber);
+    setSelected((current) => {
+      const hasWholeUnit = numbers.every((number) => current.includes(number));
+      return hasWholeUnit
+        ? current.filter((number) => !numbers.includes(number))
+        : [...current.filter((number) => !numbers.includes(number)), ...numbers];
+    });
   };
 
   const start = () => {
@@ -361,15 +390,26 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
         <nav className="layout-scroll-region min-h-0 overflow-y-auto overscroll-auto rounded-xl border border-[#edf0eb] bg-[#fbfcfa] p-3" aria-label="題目導覽" role="region" tabIndex={0}>
           <h3 className="mb-2 font-bold text-[#315c4b]">{activity.phase === "preparing" ? "選擇本輪題目" : "題目導覽"}</h3>
           {activity.phase === "preparing" ? (
-            activity.questions.some((question) => !question.used) ? (
+              questionSelectionUnits.some((unit) => unit.questions.every((question) => !question.used)) ? (
               <fieldset className="space-y-2">
-                <legend className="sr-only">選擇尚未搶答過的題目</legend>
-                {activity.questions.map((question) => (
-                  <div key={question.questionNumber} className={"flex items-center gap-2 rounded-lg border p-2 text-sm " + (question.used ? "border-[#e5e9e2] text-[#9aa39b]" : "border-[#e3e8e0] bg-white text-[#31443a]")}>
-                    <input type="checkbox" aria-label={"選擇第 " + question.questionNumber + " 題"} className="h-4 w-4 accent-[#315c4b]" checked={selected.includes(question.questionNumber)} disabled={question.used || busy} onChange={() => { toggleQuestion(question.questionNumber); setInspectedQuestionNumber(question.questionNumber); }} />
-                    <button type="button" aria-current={inspectedQuestionNumber === question.questionNumber ? "true" : undefined} onClick={() => setInspectedQuestionNumber(question.questionNumber)} className="min-h-9 flex-1 rounded px-2 text-left font-semibold hover:bg-[#edf4ed]">第 {question.questionNumber} 題{question.used ? "（已使用）" : ""}</button>
+                <legend className="sr-only">選擇尚未搶答過的題目或題組</legend>
+                {questionSelectionUnits.map((unit) => {
+                  const numbers = unit.questions.map((question) => question.questionNumber);
+                  const disabled = unit.questions.some((question) => question.used) || busy;
+                  const checked = numbers.every((number) => selected.includes(number));
+                  const firstQuestion = unit.questions[0]!;
+                  const label = unit.groupNumber === null
+                    ? `選擇第 ${firstQuestion.questionNumber} 題`
+                    : `選擇題組 ${unit.groupNumber}（${unit.questions.length} 題）`;
+                  return (
+                  <div key={unit.groupNumber === null ? `question:${firstQuestion.questionNumber}` : `group:${unit.groupNumber}`} className={"flex items-center gap-2 rounded-lg border p-2 text-sm " + (disabled ? "border-[#e5e9e2] text-[#9aa39b]" : "border-[#e3e8e0] bg-white text-[#31443a]")}>
+                    <input type="checkbox" aria-label={label} className="h-4 w-4 accent-[#315c4b]" checked={checked} disabled={disabled} onChange={() => { toggleSelectionUnit(unit); setInspectedQuestionNumber(firstQuestion.questionNumber); }} />
+                    <button type="button" aria-current={inspectedQuestionNumber === firstQuestion.questionNumber ? "true" : undefined} onClick={() => setInspectedQuestionNumber(firstQuestion.questionNumber)} className="min-h-9 flex-1 rounded px-2 text-left font-semibold hover:bg-[#edf4ed]">
+                      {unit.groupNumber === null ? <>第 {firstQuestion.questionNumber} 題</> : <>題組 {unit.groupNumber}（{unit.questions.length} 題）</>}{disabled ? "（已使用）" : ""}
+                    </button>
                   </div>
-                ))}
+                  );
+                })}
               </fieldset>
             ) : <p className="text-sm text-[#65736b]">目前沒有可選題目；仍可結束活動。</p>
           ) : roundQuestions.length > 0 ? roundQuestions.map((entry) => (

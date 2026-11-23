@@ -22,7 +22,7 @@ const teacher = { accountId: "T001", name: "林老師", role: "teacher" as const
 const emptyState: GuidedNotesCurrentStateDto = { revision: "rev-empty", currentNote: null };
 const importedState: GuidedNotesCurrentStateDto = {
   revision: "rev-imported",
-  currentNote: { id: "note-1", name: "單元一", sourceTitle: "合成教材", importedAt: "2026-11-19T00:00:00.000Z", questionCount: 1, questions: [{ number: "7", text: "題目" }] },
+  currentNote: { id: "note-1", name: "單元一", sourceTitle: "合成教材", importedAt: "2026-11-19T00:00:00.000Z", questionCount: 1, questions: [{ number: "7", text: "題目", groupNumber: null }] },
 };
 
 beforeEach(() => {
@@ -76,7 +76,7 @@ describe("Guided Notes import form", () => {
     api.current.mockResolvedValue({
       ...emptyState,
       revision: "rev-existing",
-      currentNote: { id: "old", name: "保留教材", sourceTitle: "來源", importedAt: "now", questionCount: 1, questions: [{ number: "2", text: "保留題目" }] },
+      currentNote: { id: "old", name: "保留教材", sourceTitle: "來源", importedAt: "now", questionCount: 1, questions: [{ number: "2", text: "保留題目", groupNumber: null }] },
     });
     api.confirmImport.mockRejectedValue(new Error("寫入失敗"));
     renderTeacher();

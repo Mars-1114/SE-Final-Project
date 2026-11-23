@@ -53,6 +53,7 @@ export default function GuidedNotesCurrentPanel({ state, busy, message, onRename
             {note.questions.map((question) => (
               <li key={question.number} className="rounded-lg bg-[#f8faf6] px-3 py-3 text-sm leading-6">
                 <strong className="mr-2 text-[#315c4b]">第 {question.number} 題</strong>
+                {question.groupNumber ? <span className="mr-2 rounded-full bg-[#e8f0e8] px-2 py-0.5 text-xs font-semibold text-[#315c4b]">題組 {question.groupNumber}</span> : null}
                 <span className="break-words">{question.text}</span>
               </li>
             ))}

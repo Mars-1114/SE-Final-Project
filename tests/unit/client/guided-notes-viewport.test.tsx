@@ -11,7 +11,7 @@ const noteState: GuidedNotesCurrentStateDto = {
   revision: "rev",
   currentNote: {
     id: "note", name: "長教材", sourceTitle: "來源", importedAt: "now", questionCount: 2,
-    questions: [{ number: "1", text: longText }, { number: "20", text: longText }],
+    questions: [{ number: "1", text: longText, groupNumber: null }, { number: "20", text: longText, groupNumber: null }],
   },
 };
 

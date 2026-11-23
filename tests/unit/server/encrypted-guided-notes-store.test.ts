@@ -8,6 +8,7 @@ import {
   type CurrentGuidedNotesRecord,
 } from "../../../src/server/guided-notes/encrypted-guided-notes-store.js";
 import { makeActivityFixture, makeClassroomAggregate, makeRoundFixture } from "./buzzer-activity-fixtures.js";
+import { createRound } from "../../../src/server/buzzer-activity/activity-model.js";
 import type { BuzzerActivityRecord } from "../../../src/server/buzzer-activity/activity-model.js";
 
 let temporaryDirectory = "";
@@ -24,6 +25,7 @@ function makeRecord(id = "note-1", text = "合成題目"): CurrentGuidedNotesRec
     questions: [{
       number: "1",
       text,
+      groupNumber: null,
       questionLocation: { worksheetTitle: "工作表", cellAddress: "AA12" },
       answerArea: {
         questionNumber: "1",
@@ -38,7 +40,7 @@ function makeStore(options: Pick<StoreOptions, "encodedKey" | "fileOperations"> 
   return new EncryptedGuidedNotesStore({ filePath, encodedKey: options.encodedKey ?? key, fileOperations: options.fileOperations });
 }
 
-async function writeLegacyEnvelope(payload: unknown, formatVersion: 1 | 2): Promise<void> {
+async function writeLegacyEnvelope(payload: unknown, formatVersion: 1 | 2 | 3): Promise<void> {
   const iv = randomBytes(12);
   const cipher = createCipheriv("aes-256-gcm", Buffer.from(key, "base64"), iv);
   const ciphertext = Buffer.concat([cipher.update(JSON.stringify(payload), "utf8"), cipher.final()]);
@@ -276,6 +278,91 @@ describe("EncryptedGuidedNotesStore", () => {
     const second = JSON.parse(await readFile(filePath, "utf8")) as { iv: string; ciphertext: string };
     expect(second.iv).not.toBe(first.iv);
     expect(second.ciphertext).not.toBe("");
+  });
+
+  it("round-trips group membership in the encrypted note and activity snapshot without changing v3", async () => {
+    const note = makeRecord();
+    note.questions = [
+      note.questions[0]!,
+      {
+        ...note.questions[0]!,
+        number: "2",
+        text: "第二個合成題目",
+        groupNumber: "7",
+        questionLocation: { worksheetTitle: "工作表", cellAddress: "AA13" },
+        answerArea: {
+          questionNumber: "2",
+          location: { worksheetTitle: "另一工作表", cellAddress: "B5" },
+        },
+      },
+    ].map((question) => ({ ...question, groupNumber: "7" }));
+    const activity = makeActivityFixture(note);
+    const transition = createRound(activity, ["1", "2"], 1, Date.parse("2026-11-20T00:00:00.000Z"));
+    const receivedAt = "2026-11-20T00:00:01.000Z";
+    transition.round.submissions = ["1", "2"].map((questionNumber, index) => ({
+      id: `group-submission-${index + 1}`,
+      operationId: "group-submission-operation",
+      roundId: transition.round.id,
+      questionNumber,
+      groupCode: "G01",
+      answerText: `題組答案 ${questionNumber}`,
+      receivedAt,
+      receiveSequence: 1,
+      receiveOrder: 1,
+      remainingTimeAtReceiveMs: 59_000,
+      successfulCountSnapshot: 0,
+      status: "submitted" as const,
+      recalledAt: null,
+      returnedAt: null,
+    }));
+    transition.round.operations = [{
+      operationId: "group-submission-operation",
+      groupCode: "G01",
+      roundId: transition.round.id,
+      receivedAt,
+      receiveSequence: 1,
+      receiveOrder: 1,
+      remainingTimeAtReceiveMs: 59_000,
+      requestFingerprint: "synthetic-group-fingerprint",
+      questionNumbers: ["1", "2"],
+      result: [
+        { questionNumber: "1", status: "accepted" },
+        { questionNumber: "2", status: "accepted" },
+      ],
+    }];
+    transition.activity.rounds = [transition.round];
+    const aggregate = makeClassroomAggregate(note);
+    aggregate.currentActivityId = transition.activity.id;
+    aggregate.activities = [transition.activity];
+    const store = makeStore();
+
+    await store.saveAggregate(aggregate);
+    const restored = await store.readAggregate();
+
+    expect(restored.formatVersion).toBe(3);
+    expect(restored.guidedNotesState.currentNote?.questions.map((question) => question.groupNumber)).toEqual(["7", "7"]);
+    const restoredActivity = restored.activities[0] as BuzzerActivityRecord;
+    expect(restoredActivity.questionSnapshot.map((question) => question.groupNumber)).toEqual(["7", "7"]);
+    expect(restoredActivity.rounds[0]!.submissions.map((submission) => [submission.questionNumber, submission.answerText, submission.receivedAt])).toEqual([
+      ["1", "題組答案 1", receivedAt], ["2", "題組答案 2", receivedAt],
+    ]);
+    expect(await readFile(filePath, "utf8")).not.toContain("題組答案 1");
+  });
+
+  it("reads missing group metadata in legacy v3 records as standalone questions", async () => {
+    const note = makeRecord();
+    note.questions = note.questions.map(({ groupNumber: _groupNumber, ...question }) => question);
+    const activity = makeActivityFixture(note);
+    activity.questionSnapshot = activity.questionSnapshot.map(({ groupNumber: _groupNumber, ...question }) => question);
+    const aggregate = makeClassroomAggregate(note);
+    aggregate.currentActivityId = activity.id;
+    aggregate.activities = [activity];
+    await writeLegacyEnvelope(aggregate, 3);
+
+    const restored = await makeStore().readAggregate();
+
+    expect(restored.guidedNotesState.currentNote?.questions[0]?.groupNumber).toBeNull();
+    expect((restored.activities[0] as BuzzerActivityRecord).questionSnapshot[0]?.groupNumber).toBeNull();
   });
 
   it("rejects malformed keys and does not replace an existing note", async () => {

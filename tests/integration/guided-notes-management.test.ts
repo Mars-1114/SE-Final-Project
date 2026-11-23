@@ -43,6 +43,17 @@ function seedNote(): CurrentGuidedNotesRecord {
   };
 }
 
+function seedGroupedNote(): CurrentGuidedNotesRecord {
+  const note = seedNote();
+  return {
+    ...note,
+    questions: note.questions.map((question) => ({
+      ...question,
+      ...(question.number === "2" || question.number === "9007199254740992" ? { groupNumber: "8" } : { groupNumber: null }),
+    })),
+  };
+}
+
 function memoryStore(
   initialState: CurrentGuidedNotesState,
   afterRead?: (readCount: number) => Promise<void> | void,
@@ -73,6 +84,50 @@ async function seedStore() {
 }
 
 describe("Guided Notes management API", () => {
+  it("deletes all group members together and rejects a partial deletion without changing note or revision", async () => {
+    const seeded = await seedStore();
+    await seeded.store.saveState({ revision: "grouped-revision", currentNote: seedGroupedNote() });
+    const harness = await setup({ store: seeded.store });
+    cleanupSeededStore(harness, seeded.directory);
+    const before = await (await harness.request("/current")).json() as { revision: string; currentNote: { id: string; questions: Array<{ number: string }> } };
+
+    const partial = await harness.request("/current/questions", {
+      method: "DELETE",
+      body: JSON.stringify({ expectedNoteId: before.currentNote.id, expectedRevision: before.revision, questionNumbers: ["2"] }),
+    });
+    expect(partial.status).toBe(400);
+    expect(await partial.json()).toMatchObject({ code: "INVALID_QUESTION_SELECTION" });
+    expect(await (await harness.request("/current")).json()).toEqual(before);
+
+    const deleted = await harness.request("/current/questions", {
+      method: "DELETE",
+      body: JSON.stringify({ expectedNoteId: before.currentNote.id, expectedRevision: before.revision, questionNumbers: ["2", "9007199254740992"] }),
+    });
+    expect(deleted.status).toBe(200);
+    const result = await deleted.json() as { currentNote: { questions: Array<{ number: string }> } };
+    expect(result.currentNote.questions.map((question) => question.number)).toEqual(["9007199254740993"]);
+    expect((await seeded.store.readState()).currentNote?.questions.map((question) => question.number)).toEqual(["9007199254740993"]);
+  });
+
+  it("refuses to remove the last complete group and explains whole-note deletion", async () => {
+    const seeded = await seedStore();
+    const note = seedGroupedNote();
+    note.questions = note.questions.slice(0, 2);
+    await seeded.store.saveState({ revision: "last-group-revision", currentNote: note });
+    const harness = await setup({ store: seeded.store });
+    cleanupSeededStore(harness, seeded.directory);
+    const before = await (await harness.request("/current")).json() as { revision: string; currentNote: { id: string } };
+
+    const response = await harness.request("/current/questions", {
+      method: "DELETE",
+      body: JSON.stringify({ expectedNoteId: before.currentNote.id, expectedRevision: before.revision, questionNumbers: ["2", "9007199254740992"] }),
+    });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: "INVALID_QUESTION_SELECTION", error: expect.stringContaining("刪除整份 Guided Notes") });
+    expect(await (await harness.request("/current")).json()).toEqual(before);
+    expect((await seeded.store.readState()).revision).toBe(before.revision);
+  });
+
   it("returns a revision-aware empty state before the first import", async () => {
     const harness = await setup();
     const response = await harness.request("/current");

@@ -103,3 +103,38 @@ export function formulaCell(
 ): SyntheticCell {
   return { worksheetTitle, rowIndex, columnIndex, formulaValue: formula };
 }
+
+/** Six-question mixed sample with deliberately separated group members. */
+export function questionGroupSampleCells(): SyntheticCell[] {
+  return [
+    stringCell("內容甲", 1, 1, "$G1_Q1_題組一的第一題$"),
+    stringCell("內容甲", 8, 3, "$G1_Q2_題組一的第二題$"),
+    stringCell("內容乙", 2, 1, "$G2_Q3_題組二的第一題$"),
+    stringCell("內容乙", 9, 4, "$G2_Q4_題組二的第二題$"),
+    stringCell("內容乙", 13, 2, "$Q5_獨立題五$"),
+    stringCell("內容甲", 17, 5, "$Q6_獨立題六$"),
+    stringCell("作答區", 1, 7, "$A1$"),
+    stringCell("作答區", 3, 7, "$A2$"),
+    stringCell("作答區", 5, 7, "$A3$"),
+    stringCell("作答區", 7, 7, "$A4$"),
+    stringCell("作答區", 9, 7, "$A5$"),
+    stringCell("作答區", 11, 7, "$A6$"),
+  ];
+}
+
+export function buildQuestionGroupSampleWorkbook() {
+  return buildSheetsApiWorkbook(questionGroupSampleCells(), {
+    documentTitle: "題組範例（合成）",
+    worksheetTitles: ["內容甲", "內容乙", "作答區"],
+  });
+}
+
+/** Reusable malformed marker samples for parser edge-case tests. */
+export const malformedQuestionGroupMarkers = {
+  leadingZeroGroup: "$G01_Q1_前置零題組$",
+  zeroQuestion: "$G1_Q0_零號題目$",
+  malformedSeparators: "$G1Q2_缺少分隔符$",
+  missingClose: "$G1_Q2_缺少結尾符號",
+  emptyText: "$G1_Q2_   $",
+  singleMember: "$G9_Q9_只有一位成員$",
+} as const;

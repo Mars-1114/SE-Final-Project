@@ -4,6 +4,7 @@ import type { GoogleSheetsWorkbook } from "./google-sheets-reader.js";
 export interface ParsedGuidedNotesQuestion {
   number: string;
   text: string;
+  groupNumber: string | null;
   questionLocation: GuidedNotesSourceLocation;
   answerArea: { questionNumber: string; location: GuidedNotesSourceLocation };
 }
@@ -15,6 +16,14 @@ export type MarkerParseResult =
 interface LocatedMarker extends GuidedNotesSourceLocation {
   number: string;
   kind: "Q" | "A";
+  groupNumber?: string;
+  text?: string;
+}
+
+interface ParsedMarker {
+  number: string;
+  kind: "Q" | "A";
+  groupNumber?: string;
   text?: string;
 }
 
@@ -49,6 +58,7 @@ export function parseGuidedNotesWorkbook(workbook: GoogleSheetsWorkbook): Marker
     }
   }
 
+  const groups = new Map<string, Map<string, LocatedMarker>>();
   for (const [number, found] of questions) {
     if (found.length > 1) {
       for (const duplicate of found.slice(1)) {
@@ -58,6 +68,24 @@ export function parseGuidedNotesWorkbook(workbook: GoogleSheetsWorkbook): Marker
     if (!answers.has(number)) {
       const source = found[0]!;
       errors.push(formatError(source, `題號 ${number} 找不到對應的填答區。`, `新增一個相同題號的 $A${number}$ 填答區標記。`));
+    }
+    for (const marker of found) {
+      if (!marker.groupNumber) continue;
+      const members = groups.get(marker.groupNumber) ?? new Map<string, LocatedMarker>();
+      if (!members.has(number)) members.set(number, marker);
+      groups.set(marker.groupNumber, members);
+    }
+  }
+  for (const [groupNumber, members] of groups) {
+    if (members.size < 2) {
+      const marker = members.values().next().value as LocatedMarker | undefined;
+      if (marker) {
+        errors.push({
+          ...marker,
+          reason: `題組 ${groupNumber} 只有 ${members.size} 題，至少需要兩題。`,
+          correctionHint: `為題組 ${groupNumber} 增加另一個不同題號的題目，或改用單題標記 $Q${marker.number}_題目$。`,
+        });
+      }
     }
   }
   for (const [number, found] of answers) {
@@ -91,6 +119,7 @@ export function parseGuidedNotesWorkbook(workbook: GoogleSheetsWorkbook): Marker
     return {
       number,
       text: question.text!,
+      groupNumber: question.groupNumber ?? null,
       questionLocation: { worksheetTitle: question.worksheetTitle, cellAddress: question.cellAddress },
       answerArea: {
         questionNumber: number,
@@ -110,7 +139,7 @@ function scanCell(
 ): void {
   const markerStarts: number[] = [];
   for (let index = 0; index < value.length - 1; index += 1) {
-    if (value[index] === "$" && /^[QA]$/i.test(value[index + 1]!)) markerStarts.push(index);
+    if (value[index] === "$" && /^[GQA]$/i.test(value[index + 1]!)) markerStarts.push(index);
   }
 
   for (const start of markerStarts) {
@@ -128,10 +157,11 @@ function scanCell(
 
     // A Q/A start where the current token would close is nested unless there
     // are two dollars (close, then open) separating the adjacent markers.
-    if (/^[QA]$/i.test(value[close + 1] ?? "")) {
+    if (/^[GQA]$/i.test(value[close + 1] ?? "")) {
       errors.push({
         ...location,
         ...(recoverNumber(body) ? { questionNumber: recoverNumber(body) } : {}),
+        ...(recoverGroupNumber(body) ? { groupNumber: recoverGroupNumber(body) } : {}),
         reason: "標記不可巢狀或拆分。",
         correctionHint: "每個題目或填答區標記須完整、分開放置。",
       });
@@ -143,8 +173,9 @@ function scanCell(
       errors.push({
         ...location,
         ...(recoverNumber(body) ? { questionNumber: recoverNumber(body) } : {}),
+        ...(recoverGroupNumber(body) ? { groupNumber: recoverGroupNumber(body) } : {}),
         reason: "題目或填答區標記格式錯誤。",
-        correctionHint: "使用完整的 $Q<正整數>_<題目>$ 或 $A<正整數>$，並讓整個標記位於同一個儲存格。",
+        correctionHint: "使用完整的 $G<題組號>_Q<題號>_<題目>$、$Q<題號>_<題目>$ 或 $A<題號>$，並讓整個標記位於同一個儲存格。",
       });
       continue;
     }
@@ -159,12 +190,13 @@ function scanCell(
   // currency text such as "$5" remains ordinary cell content.
   if (markerStarts.length === 0) {
     const trimmed = value.trim();
-    if (/^\$?[QA][^$]*\$$/i.test(trimmed)) {
+    if (/^\$?[GQA][^$]*\$$/i.test(trimmed)) {
       const body = trimmed.replace(/^\$?/, "").slice(0, -1);
       const number = recoverNumber(body);
       errors.push({
         ...location,
         ...(number ? { questionNumber: number } : {}),
+        ...(recoverGroupNumber(body) ? { groupNumber: recoverGroupNumber(body) } : {}),
         reason: "標記不完整，可能缺少開頭的 $ 或被拆到不同儲存格。",
         correctionHint: "將完整標記放在同一個儲存格，並補齊開頭與結尾的 $。",
       });
@@ -172,7 +204,16 @@ function scanCell(
   }
 }
 
-function parseMarkerBody(body: string): Pick<LocatedMarker, "number" | "kind" | "text"> | undefined {
+function parseMarkerBody(body: string): ParsedMarker | undefined {
+  const groupedQuestion = body.match(/^G([^_]*)_Q([^_]*)_([\s\S]+)$/);
+  if (groupedQuestion) {
+    const rawGroupNumber = groupedQuestion[1]!;
+    const rawQuestionNumber = groupedQuestion[2]!;
+    const text = groupedQuestion[3]!.trim();
+    if (!QUESTION_NUMBER.test(rawGroupNumber) || !QUESTION_NUMBER.test(rawQuestionNumber) ||
+      !text || text.includes("$") || text.includes("\u0000")) return undefined;
+    return { kind: "Q", number: rawQuestionNumber, groupNumber: rawGroupNumber, text };
+  }
   const question = body.match(/^Q([^_]*)_([\s\S]+)$/);
   if (question) {
     const rawNumber = question[1]!;
@@ -190,7 +231,12 @@ function parseMarkerBody(body: string): Pick<LocatedMarker, "number" | "kind" | 
 }
 
 function recoverNumber(body: string): string | undefined {
-  const candidate = body.match(/^[QA]([1-9][0-9]*)(?:_|$)/)?.[1];
+  const candidate = body.match(/^(?:G[^_]*_)?Q([1-9][0-9]*)(?:_|$)|^A([1-9][0-9]*)(?:_|$)/)?.slice(1).find(Boolean);
+  return candidate && QUESTION_NUMBER.test(candidate) ? candidate : undefined;
+}
+
+function recoverGroupNumber(body: string): string | undefined {
+  const candidate = body.match(/^G([1-9][0-9]*)_Q/)?.[1];
   return candidate && QUESTION_NUMBER.test(candidate) ? candidate : undefined;
 }
 
@@ -199,6 +245,7 @@ function formatError(marker: LocatedMarker, reason: string, correctionHint: stri
     worksheetTitle: marker.worksheetTitle,
     cellAddress: marker.cellAddress,
     questionNumber: marker.number,
+    ...(marker.groupNumber ? { groupNumber: marker.groupNumber } : {}),
     reason,
     correctionHint,
   };

@@ -7,6 +7,7 @@ const snapshot = {
   questions: [{
     number: "1",
     text: "題目",
+    groupNumber: null,
     questionLocation: { worksheetTitle: "A", cellAddress: "X99" },
     answerArea: { questionNumber: "1", location: { worksheetTitle: "B", cellAddress: "C2" } },
   }],

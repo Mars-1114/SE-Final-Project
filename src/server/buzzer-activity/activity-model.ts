@@ -12,6 +12,8 @@ export interface ActivityQuestion {
   questionNumber: string;
   text: string;
   displayOrder: number;
+  /** Missing or null in historical snapshots means this question is standalone. */
+  groupNumber?: string | null;
 }
 
 export interface AnswerAreaMapping {
@@ -150,6 +152,7 @@ export function createBuzzerActivity(
       questionNumber: question.number,
       text: question.text,
       displayOrder: index + 1,
+      groupNumber: question.groupNumber ?? null,
     })),
     usedQuestionNumbers: [],
     phase: "preparing",
@@ -222,14 +225,28 @@ export function createRound(
 
   const known = new Set(activity.questionSnapshot.map((question) => question.questionNumber));
   const used = new Set(activity.usedQuestionNumbers);
-  for (const number of questionNumbers as string[]) {
+  const requestedNumbers = questionNumbers as string[];
+  const selected = new Set(requestedNumbers);
+  for (const number of requestedNumbers) {
     if (!known.has(number) || used.has(number)) throw new BuzzerActivityModelError("INVALID_QUESTION_SELECTION");
   }
+  const selectedGroups = new Set(activity.questionSnapshot
+    .filter((question) => selected.has(question.questionNumber) && typeof question.groupNumber === "string")
+    .map((question) => question.groupNumber!));
+  for (const groupNumber of selectedGroups) {
+    const members = activity.questionSnapshot.filter((question) => question.groupNumber === groupNumber);
+    if (members.length < 2 || members.some((question) => !selected.has(question.questionNumber))) {
+      throw new BuzzerActivityModelError("INVALID_QUESTION_SELECTION");
+    }
+  }
+  const orderedQuestionNumbers = selectedGroups.size > 0
+    ? activity.questionSnapshot.filter((question) => selected.has(question.questionNumber)).map((question) => question.questionNumber)
+    : requestedNumbers;
 
   const startedAt = new Date(now).toISOString();
   const round: BuzzerRound = {
     id: randomUUID(),
-    questionNumbers: [...questionNumbers] as string[],
+    questionNumbers: orderedQuestionNumbers,
     durationMinutes: durationMinutes as number,
     status: "running",
     remainingAtCheckpointMs: (durationMinutes as number) * 60_000,
@@ -275,12 +292,17 @@ export function isBuzzerActivityRecord(value: unknown): value is BuzzerActivityR
     !isTimestamp(value.createdAt) || (value.finalizedAt !== null && !isTimestamp(value.finalizedAt))) return false;
   const questionNumbers = new Set<string>();
   const displayOrders = new Set<number>();
+  const groupCounts = new Map<string, number>();
   if (!value.questionSnapshot.every((question) => isRecord(question) &&
     typeof question.questionNumber === "string" && typeof question.text === "string" &&
+    (question.groupNumber === undefined || question.groupNumber === null ||
+      (typeof question.groupNumber === "string" && /^[1-9][0-9]*$/u.test(question.groupNumber))) &&
     /^[1-9][0-9]*$/u.test(question.questionNumber) && Number.isInteger(question.displayOrder) &&
     (question.displayOrder as number) > 0 && !questionNumbers.has(question.questionNumber) &&
     !displayOrders.has(question.displayOrder as number) &&
-    (questionNumbers.add(question.questionNumber), displayOrders.add(question.displayOrder as number), true))) return false;
+    (questionNumbers.add(question.questionNumber), displayOrders.add(question.displayOrder as number),
+      typeof question.groupNumber === "string" && groupCounts.set(question.groupNumber, (groupCounts.get(question.groupNumber) ?? 0) + 1), true))) return false;
+  if (![...groupCounts.values()].every((count) => count >= 2)) return false;
   const used = new Set<string>();
   if (!value.usedQuestionNumbers.every((number) => typeof number === "string" &&
     questionNumbers.has(number) && !used.has(number) && (used.add(number), true))) return false;

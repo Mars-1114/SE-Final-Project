@@ -1,16 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { SafeIdentity } from "../../../src/shared/auth-contracts.js";
 import { ActivityClock } from "../../../src/server/buzzer-activity/activity-clock.js";
+import type { BuzzerActivityRecord } from "../../../src/server/buzzer-activity/activity-model.js";
 import { BuzzerActivityService, BuzzerActivityServiceError, type ClassroomAggregatePort } from "../../../src/server/buzzer-activity/buzzer-activity-service.js";
 import { ClassroomMutationCoordinator } from "../../../src/server/classroom-mutation-coordinator.js";
 import type { ClassroomAggregate } from "../../../src/server/guided-notes/encrypted-guided-notes-store.js";
-import { makeClassroomAggregate } from "./buzzer-activity-fixtures.js";
+import type { CurrentGuidedNotesRecord } from "../../../src/server/guided-notes/encrypted-guided-notes-store.js";
+import { makeClassroomAggregate, makeQuestionGroupsGuidedNotesFixture } from "./buzzer-activity-fixtures.js";
 
 const teacher: SafeIdentity = { accountId: "T001", name: "合成老師", role: "teacher", groupId: null };
 const student = (groupId: string): SafeIdentity => ({ accountId: "S-" + groupId, name: "合成學生", role: "student", groupId });
 
-function createService() {
-  let aggregate = makeClassroomAggregate() as ClassroomAggregate;
+function createService(note?: CurrentGuidedNotesRecord) {
+  let aggregate = makeClassroomAggregate(note) as ClassroomAggregate;
   let monotonic = 0;
   let wall = Date.parse("2026-11-20T00:00:00.000Z");
   let saves = 0;
@@ -69,6 +71,305 @@ function createService() {
 }
 
 describe("BuzzerActivityService submissions", () => {
+  it("skips a blank group when a standalone answer is valid and saves a valid group atomically", async () => {
+    const context = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const started = await context.start(["1", "2", "5"]);
+      const roundId = started.currentRoundId!;
+      const receipt = await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id, operationId: "blank-group-skip",
+        answers: [
+          { questionNumber: "1", answer: "   " },
+          { questionNumber: "2", answer: "" },
+          { questionNumber: "5", answer: "單題有效答案" },
+        ],
+      }, () => true);
+      expect(receipt.results).toEqual([{ questionNumber: "5", status: "accepted" }]);
+      expect((context.read().activities[0] as BuzzerActivityRecord).rounds[0]!.submissions.map((item) => item.questionNumber)).toEqual(["5"]);
+    } finally {
+      context.service.dispose();
+    }
+
+    const failing = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const started = await failing.start(["1", "2"]);
+      const before = failing.read();
+      failing.failOneSave();
+      await expect(failing.service.submitAnswers(student("G01"), started.currentRoundId!, {
+        activityId: started.id, operationId: "group-atomic-failure",
+        answers: [
+          { questionNumber: "1", answer: "第一題" },
+          { questionNumber: "2", answer: "第二題" },
+        ],
+      }, () => true)).rejects.toMatchObject({ code: "STORAGE_UNAVAILABLE" });
+      expect(failing.read()).toEqual(before);
+    } finally {
+      failing.service.dispose();
+    }
+  });
+
+  it("ranks a group with nonadjacent members in stored round order against a standalone answer", async () => {
+    const note = makeQuestionGroupsGuidedNotesFixture();
+    note.questions = note.questions.map((question) => question.number === "1" || question.number === "3"
+      ? { ...question, groupNumber: "1" }
+      : question.number === "2" ? { ...question, groupNumber: null } : question);
+    const context = createService(note);
+    try {
+      const firstRound = await context.start(["5", "6"]);
+      await context.service.submitAnswers(student("G02"), firstRound.currentRoundId!, {
+        activityId: firstRound.id, operationId: "team-b-two-wins",
+        answers: [
+          { questionNumber: "5", answer: "B 第五題" },
+          { questionNumber: "6", answer: "B 第六題" },
+        ],
+      }, () => true);
+      const ended = await context.service.endRound(teacher, {
+        activityId: firstRound.id, expectedPhaseRevision: firstRound.phaseRevision,
+      }, firstRound.currentRoundId!, () => true);
+      const preparation = await context.service.returnToPreparation(teacher, {
+        activityId: firstRound.id, expectedPhaseRevision: ended.activity!.phaseRevision,
+      }, () => true);
+      const secondRound = await context.service.startRound(teacher, {
+        activityId: firstRound.id, expectedPhaseRevision: preparation.activity!.phaseRevision,
+        questionNumbers: ["2", "3", "1"], durationMinutes: 1,
+      }, () => true);
+      expect(secondRound.activity?.rounds[1]?.questionNumbers).toEqual(["1", "2", "3"]);
+      const roundId = secondRound.activity!.currentRoundId!;
+      await context.service.submitAnswers(student("G02"), roundId, {
+        activityId: firstRound.id, operationId: "team-b-two-wins-q2",
+        answers: [{ questionNumber: "2", answer: "B 第二題" }],
+      }, () => true);
+      await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: firstRound.id, operationId: "team-a-group-and-single",
+        answers: [
+          { questionNumber: "1", answer: "A 第一題" },
+          { questionNumber: "3", answer: "A 第三題" },
+          { questionNumber: "2", answer: "A 第二題" },
+        ],
+      }, () => true);
+      const teacherView = await context.service.getCurrentView(teacher) as { role: "teacher"; activity: { rounds: Array<{ questionNumbers: string[]; submissions: Array<{ groupCode: string; questionNumber: string; rank: number | null; successfulCountSnapshot: number }> }> } };
+      const round = teacherView.activity.rounds[1]!;
+      expect(round.submissions.filter((item) => item.groupCode === "G01").map((item) => item.questionNumber)).toEqual(["1", "2", "3"]);
+      expect(round.submissions.filter((item) => item.questionNumber === "2")).toMatchObject([
+        { groupCode: "G02", rank: 2, successfulCountSnapshot: 2 },
+        { groupCode: "G01", rank: 1, successfulCountSnapshot: 1 },
+      ]);
+    } finally {
+      context.service.dispose();
+    }
+  });
+
+  it("uses updated success counts between nonadjacent group members when that changes the next winner", async () => {
+    const note = makeQuestionGroupsGuidedNotesFixture();
+    note.questions = note.questions.map((question) => question.number === "1" || question.number === "3"
+      ? { ...question, groupNumber: "1" }
+      : question.number === "2" ? { ...question, groupNumber: null } : question);
+    const context = createService(note);
+    try {
+      const started = await context.start(["1", "2", "3"]);
+      const roundId = started.currentRoundId!;
+      await context.service.submitAnswers(student("G02"), roundId, {
+        activityId: started.id, operationId: "team-b-question-two-first",
+        answers: [{ questionNumber: "2", answer: "B 第二題" }],
+      }, () => true);
+      await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id, operationId: "team-a-nonadjacent-group",
+        answers: [
+          { questionNumber: "1", answer: "A 第一題" },
+          { questionNumber: "3", answer: "A 第三題" },
+          { questionNumber: "2", answer: "A 第二題" },
+        ],
+      }, () => true);
+
+      const view = await context.service.getCurrentView(teacher) as { role: "teacher"; activity: {
+        rounds: Array<{ winners: Array<{ questionNumber: string; groupCode: string }>; submissions: Array<{ questionNumber: string; groupCode: string; rank: number | null; successfulCountSnapshot: number }> }>;
+      } };
+      const round = view.activity.rounds[0]!;
+      expect(round.winners).toContainEqual(expect.objectContaining({ questionNumber: "2", groupCode: "G02" }));
+      expect(round.submissions.filter((item) => item.questionNumber === "2")).toMatchObject([
+        { groupCode: "G02", successfulCountSnapshot: 0, rank: 1 },
+        { groupCode: "G01", successfulCountSnapshot: 1, rank: 2 },
+      ]);
+      const teamA = round.submissions.filter((item) => item.groupCode === "G01");
+      expect(teamA.map((item) => item.questionNumber)).toEqual(["1", "2", "3"]);
+      expect(new Set(teamA.map((item) => item.successfulCountSnapshot))).toEqual(new Set([0, 1]));
+      const storedTeamA = (context.read().activities[0] as BuzzerActivityRecord).rounds[0]!.submissions.filter((item) => item.groupCode === "G01");
+      expect(new Set(storedTeamA.map((item) => item.receivedAt)).size).toBe(1);
+    } finally {
+      context.service.dispose();
+    }
+  });
+
+  it("rejects a whole-group recall while paused or after its round has ended", async () => {
+    const paused = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const started = await paused.start(["1", "2"]);
+      await paused.service.submitAnswers(student("G01"), started.currentRoundId!, {
+        activityId: started.id, operationId: "submitted-before-pause",
+        answers: [{ questionNumber: "1", answer: "第一題" }, { questionNumber: "2", answer: "第二題" }],
+      }, () => true);
+      const pause = await paused.service.pauseRound(teacher, {
+        activityId: started.id, expectedPhaseRevision: started.phaseRevision,
+      }, started.currentRoundId!, () => true);
+      const afterPause = paused.read();
+      await expect(paused.service.recallAnswer(student("G01"), started.currentRoundId!, "1", { activityId: started.id }, () => true))
+        .rejects.toMatchObject({ code: "SUBMISSION_CLOSED" });
+      expect(paused.read()).toEqual(afterPause);
+      expect(pause.activity?.phase).toBe("paused");
+    } finally {
+      paused.service.dispose();
+    }
+
+    const ended = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const started = await ended.start(["1", "2"]);
+      await ended.service.submitAnswers(student("G01"), started.currentRoundId!, {
+        activityId: started.id, operationId: "submitted-before-end",
+        answers: [{ questionNumber: "1", answer: "第一題" }, { questionNumber: "2", answer: "第二題" }],
+      }, () => true);
+      await ended.service.endRound(teacher, {
+        activityId: started.id, expectedPhaseRevision: started.phaseRevision,
+      }, started.currentRoundId!, () => true);
+      const afterEnd = ended.read();
+      await expect(ended.service.recallAnswer(student("G01"), started.currentRoundId!, "2", { activityId: started.id }, () => true))
+        .rejects.toMatchObject({ code: "SUBMISSION_CLOSED" });
+      expect(ended.read()).toEqual(afterEnd);
+    } finally {
+      ended.service.dispose();
+    }
+  });
+
+  it("recalls and resubmits a group atomically, then locks it after one member is returned", async () => {
+    const context = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const started = await context.start(["1", "2", "5"]);
+      const roundId = started.currentRoundId!;
+      const first = await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id,
+        operationId: "group-first",
+        answers: [
+          { questionNumber: "1", answer: "第一題原答案" },
+          { questionNumber: "2", answer: "第二題原答案" },
+          { questionNumber: "5", answer: "單題答案" },
+        ],
+      }, () => true);
+      expect(first.results.map((item) => item.status)).toEqual(["accepted", "accepted", "accepted"]);
+      const firstAggregate = context.read();
+      const firstRound = (firstAggregate.activities[0] as BuzzerActivityRecord).rounds[0]!;
+      expect(new Set(firstRound.submissions.map((item) => item.receivedAt)).size).toBe(1);
+
+      await context.service.recallAnswer(student("G01"), roundId, "2", { activityId: started.id }, () => true);
+      const afterRecall = await context.service.getCurrentView(teacher) as { role: "teacher"; activity: {
+        rounds: Array<{ submittedGroupCounts: Record<string, number>; submissions: Array<{ questionNumber: string; status: string }> }>;
+        summary: { answerCount: number; questions: Array<{ questionNumber: string; answerCount: number }> };
+      } };
+      expect(afterRecall.activity.rounds[0]!.submittedGroupCounts).toMatchObject({ "1": 0, "2": 0, "5": 1 });
+      expect(afterRecall.activity.rounds[0]!.submissions.filter((item) => ["1", "2"].includes(item.questionNumber))).toEqual([]);
+      expect(afterRecall.activity.summary.answerCount).toBe(1);
+      expect(afterRecall.activity.summary.questions.filter((item) => ["1", "2"].includes(item.questionNumber)).map((item) => item.answerCount)).toEqual([0, 0]);
+
+      const beforePartial = context.read();
+      await expect(context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id, operationId: "group-partial",
+        answers: [{ questionNumber: "1", answer: "只有第一題" }],
+      }, () => true)).rejects.toMatchObject({
+        code: "INVALID_ANSWER",
+        results: [
+          { questionNumber: "1", status: "rejected", code: "INVALID_ANSWER" },
+          { questionNumber: "2", status: "rejected", code: "INVALID_ANSWER", error: expect.stringContaining("缺少第 2 題") },
+        ],
+      });
+      expect(context.read()).toEqual(beforePartial);
+
+      await context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id, operationId: "group-complete",
+        answers: [
+          { questionNumber: "1", answer: "第一題新答案" },
+          { questionNumber: "2", answer: "第二題新答案" },
+        ],
+      }, () => true);
+      const resubmitted = (context.read().activities[0] as BuzzerActivityRecord).rounds[0]!.submissions.filter((item) => item.operationId === "group-complete");
+      expect(resubmitted.map((item) => item.questionNumber)).toEqual(["1", "2"]);
+      expect(resubmitted[0]!.receivedAt).toBe(resubmitted[1]!.receivedAt);
+
+      await context.service.submitAnswers(student("G02"), roundId, {
+        activityId: started.id, operationId: "other-group-q2",
+        answers: [
+          { questionNumber: "1", answer: "G02 第一題備選答案" },
+          { questionNumber: "2", answer: "G02 備選答案" },
+        ],
+      }, () => true);
+
+      const beforeTargetReturn = await context.service.getCurrentView(teacher) as { role: "teacher"; activity: { revision: string } };
+      const afterOtherMemberReturn = await context.service.returnAnswer(teacher, {
+        activityId: started.id, expectedRevision: beforeTargetReturn.activity.revision,
+        roundId, questionNumber: "1", groupCode: "G02",
+      }, () => true);
+      expect(afterOtherMemberReturn.activity?.rounds[0]?.winners).toContainEqual({ questionNumber: "1", answer: "第一題新答案", groupCode: "G01" });
+      expect(afterOtherMemberReturn.activity?.rounds[0]?.winners).toContainEqual({ questionNumber: "2", answer: "G02 備選答案", groupCode: "G02" });
+      const beforeOwnReturn = await context.service.getCurrentView(teacher) as { role: "teacher"; activity: { revision: string } };
+      const returned = await context.service.returnAnswer(teacher, {
+        activityId: started.id, expectedRevision: beforeOwnReturn.activity.revision,
+        roundId, questionNumber: "2", groupCode: "G01",
+      }, () => true);
+      expect(returned.activity?.rounds[0]?.winners).toContainEqual({ questionNumber: "1", answer: "第一題新答案", groupCode: "G01" });
+      expect(returned.activity?.rounds[0]?.winners).toContainEqual({ questionNumber: "2", answer: "G02 備選答案", groupCode: "G02" });
+      const studentView = await context.service.getCurrentView(student("G01")) as {
+        role: "student";
+        activity: { questions: Array<{ questionNumber: string; canEdit: boolean; canSubmit: boolean; canRecall: boolean; returned: boolean }> };
+      };
+      expect(studentView.activity.questions).toMatchObject([
+        { questionNumber: "1", canEdit: false, canSubmit: false, canRecall: false, returned: false },
+        { questionNumber: "2", canEdit: false, canSubmit: false, canRecall: false, returned: true },
+        { questionNumber: "5", canEdit: false, canSubmit: false, canRecall: true, returned: false },
+      ]);
+      const beforeLockedAttempt = context.read();
+      await expect(context.service.submitAnswers(student("G01"), roundId, {
+        activityId: started.id, operationId: "group-after-return",
+        answers: [
+          { questionNumber: "1", answer: "再送一" },
+          { questionNumber: "2", answer: "再送二" },
+        ],
+      }, () => true)).rejects.toMatchObject({ code: "ANSWER_RETURNED", results: [
+        { questionNumber: "1", status: "rejected", code: "ANSWER_RETURNED" },
+        { questionNumber: "2", status: "rejected", code: "ANSWER_RETURNED" },
+      ] });
+      expect(context.read()).toEqual(beforeLockedAttempt);
+    } finally {
+      context.service.dispose();
+    }
+  });
+
+  it("requires complete groups, keeps grouped round order in the activity snapshot, and leaves state unchanged on rejection", async () => {
+    const context = createService(makeQuestionGroupsGuidedNotesFixture());
+    try {
+      const before = context.read();
+      const activity = await context.service.getCurrentActivity();
+      await expect(context.service.startRound(teacher, {
+        activityId: activity!.id,
+        expectedPhaseRevision: activity!.phaseRevision,
+        questionNumbers: ["1"],
+        durationMinutes: 1,
+      }, () => true)).rejects.toMatchObject({ code: "INVALID_QUESTION_SELECTION" });
+      expect(context.read()).toEqual(before);
+      expect(context.getSaves()).toBe(0);
+
+      await expect(context.service.startRound(teacher, {
+        activityId: activity!.id,
+        expectedPhaseRevision: "stale-phase-revision",
+        questionNumbers: ["1", "2"],
+        durationMinutes: 1,
+      }, () => true)).rejects.toMatchObject({ code: "STALE_REVISION" });
+      expect(context.read()).toEqual(before);
+
+      const started = await context.start(["5", "2", "1"]);
+      expect(started.rounds[0]?.questionNumbers).toEqual(["1", "2", "5"]);
+      expect(started.usedQuestionNumbers).toEqual(["1", "2", "5"]);
+    } finally {
+      context.service.dispose();
+    }
+  });
+
   it("returns a submitted or returned answer only to its owner in ended results", async () => {
     const context = createService();
     try {
@@ -221,6 +522,115 @@ describe("BuzzerActivityService submissions", () => {
       context.service.dispose();
     }
   });
+
+  it("accepts or rejects a complete group atomically before, at, and after the deadline and replays without duplicates", async () => {
+    for (const [label, offset, accepted] of [
+      ["before", -1, true],
+      ["exactly at", 0, true],
+      ["after", 1, false],
+    ] as const) {
+      const context = createService(makeQuestionGroupsGuidedNotesFixture());
+      try {
+        const started = await context.start(["1", "2"]);
+        const roundId = started.currentRoundId!;
+        const deadline = context.clock.deadlineAt(roundId)!;
+        for (let checkpoint = 4_000; checkpoint <= 56_000; checkpoint += 4_000) {
+          context.setMono(checkpoint);
+          const remaining = context.clock.sampleForCheckpoint(roundId)!;
+          context.clock.checkpointCommitted(roundId, remaining);
+        }
+        context.setMono(deadline + offset);
+        const request = {
+          activityId: started.id,
+          operationId: `group-deadline-${label.replaceAll(" ", "-")}`,
+          answers: [{ questionNumber: "1", answer: "第一題" }, { questionNumber: "2", answer: "第二題" }],
+        };
+        const before = context.read();
+        if (accepted) {
+          const receipt = await context.service.submitAnswers(student("G01"), roundId, request, () => true);
+          expect(receipt.results).toMatchObject([
+            { questionNumber: "1", status: "accepted" },
+            { questionNumber: "2", status: "accepted" },
+          ]);
+          const after = context.read();
+          const round = (after.activities[0] as BuzzerActivityRecord).rounds[0]!;
+          expect(round.submissions.map((item) => item.questionNumber)).toEqual(["1", "2"]);
+          expect(new Set(round.submissions.map((item) => item.receivedAt)).size).toBe(1);
+          expect(await context.service.submitAnswers(student("G01"), roundId, request, () => true)).toEqual(receipt);
+          expect(context.read()).toEqual(after);
+        } else {
+          await expect(context.service.submitAnswers(student("G01"), roundId, request, () => true))
+            .rejects.toMatchObject({ code: "SUBMISSION_CLOSED" });
+          expect(context.read()).toEqual(before);
+        }
+      } finally {
+        context.service.dispose();
+      }
+    }
+  });
+
+  for (const action of ["pause", "end"] as const) {
+    for (const relativeTime of ["earlier", "equal", "later"] as const) {
+      it(`arbitrates complete-group submission ${relativeTime} to teacher ${action} by receive time`, async () => {
+        const context = createService(makeQuestionGroupsGuidedNotesFixture());
+        try {
+          const started = await context.start(["1", "2"]);
+          const roundId = started.currentRoundId!;
+          const request = {
+            activityId: started.id,
+            operationId: `${action}-${relativeTime}-group`,
+            answers: [{ questionNumber: "1", answer: "第一題" }, { questionNumber: "2", answer: "第二題" }],
+          };
+          const issueControl = (expectedPhaseRevision: string) => action === "pause"
+            ? context.service.pauseRound(teacher, { activityId: started.id, expectedPhaseRevision }, roundId, () => true)
+            : context.service.endRound(teacher, { activityId: started.id, expectedPhaseRevision }, roundId, () => true);
+          let submission: Promise<Awaited<ReturnType<typeof context.service.submitAnswers>>> | undefined;
+          if (relativeTime === "earlier") {
+            context.setMono(100);
+            submission = context.service.submitAnswers(student("G01"), roundId, request, () => true);
+            context.setMono(200);
+            await issueControl(started.phaseRevision);
+            await expect(submission).resolves.toMatchObject({ results: [
+              { questionNumber: "1", status: "accepted" },
+              { questionNumber: "2", status: "accepted" },
+            ] });
+          } else if (relativeTime === "equal") {
+            context.setMono(100);
+            submission = context.service.submitAnswers(student("G01"), roundId, request, () => true);
+            await issueControl(started.phaseRevision);
+            await expect(submission).rejects.toMatchObject({ code: "SUBMISSION_CLOSED" });
+          } else {
+            context.setMono(100);
+            await issueControl(started.phaseRevision);
+            context.setMono(200);
+            await expect(context.service.submitAnswers(student("G01"), roundId, request, () => true))
+              .rejects.toMatchObject({ code: "SUBMISSION_CLOSED" });
+          }
+
+          const phase = action === "pause" ? "paused" : "round-ended";
+          const view = await context.service.getCurrentView(teacher);
+          if (view.role !== "teacher" || !view.activity) throw new Error("Expected the teacher's round view.");
+          expect(view.activity.phase).toBe(phase);
+          const round = (context.read().activities[0] as BuzzerActivityRecord).rounds[0]!;
+          if (relativeTime === "earlier") {
+            expect(round.submissions.filter((item) => item.operationId === request.operationId).map((item) => item.questionNumber)).toEqual(["1", "2"]);
+            expect(new Set(round.submissions.filter((item) => item.operationId === request.operationId).map((item) => item.receivedAt)).size).toBe(1);
+            const after = context.read();
+            await expect(context.service.submitAnswers(student("G01"), roundId, request, () => true)).resolves.toMatchObject({ results: [
+              { questionNumber: "1", status: "accepted" },
+              { questionNumber: "2", status: "accepted" },
+            ] });
+            expect(context.read()).toEqual(after);
+          } else {
+            expect(round.submissions).toEqual([]);
+            expect((context.read().activities[0] as BuzzerActivityRecord).rounds[0]!.operations).toEqual([]);
+          }
+        } finally {
+          context.service.dispose();
+        }
+      });
+    }
+  }
 
   it("rejects a pause command replayed with an old phase revision after pause and continue", async () => {
     const context = createService();

@@ -213,7 +213,7 @@ export default function TeacherPage({ identity, pageId, activityView = null, act
           <button type="button" disabled={busy} onClick={() => void signOut()} className="min-h-10 rounded-lg border border-[#cdd8cd] px-3 text-xs font-semibold text-[#456351] disabled:opacity-50">登出</button>
         </div>
       </header>
-      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(0,0.55fr)_minmax(0,0.55fr)_minmax(0,2.4fr)] gap-3 xl:grid-cols-[minmax(14rem,0.78fr)_minmax(16rem,1fr)_minmax(22rem,1.55fr)] xl:grid-rows-1 xl:gap-4">
+      <div className="grid min-h-0 flex-1 grid-cols-1 grid-rows-[minmax(10rem,0.7fr)_minmax(14rem,1fr)_minmax(20rem,1.4fr)] gap-3 xl:grid-cols-[minmax(14rem,0.78fr)_minmax(16rem,1fr)_minmax(22rem,1.55fr)] xl:grid-rows-1 xl:gap-4">
         <section aria-labelledby="import-guided-notes-title" className="min-h-0 overflow-y-auto overscroll-auto rounded-2xl bg-[#fbfcfa] p-4 sm:p-5" tabIndex={0}>
           <h2 id="import-guided-notes-title" className="mb-4 text-lg font-bold text-[#315c4b]">{state?.currentNote ? "匯入或重新匯入" : "匯入學習單"}</h2>
           {loadError ? <p role="alert" className="mb-4 rounded-xl bg-[#fff2ec] px-4 py-3 text-sm text-[#8c452b]">{loadError}</p> : null}

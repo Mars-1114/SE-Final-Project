@@ -3,6 +3,7 @@ import type { SafeIdentity } from "./auth-contracts.js";
 export interface GuidedNotesQuestionDto {
   number: string;
   text: string;
+  groupNumber: string | null;
 }
 
 export interface GuidedNotesCurrentDto {
@@ -30,6 +31,7 @@ export interface GuidedNotesFormatError {
   worksheetTitle: string;
   cellAddress: string;
   questionNumber?: string;
+  groupNumber?: string;
   reason: string;
   correctionHint: string;
 }

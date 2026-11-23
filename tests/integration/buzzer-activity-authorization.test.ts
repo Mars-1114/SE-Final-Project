@@ -89,6 +89,69 @@ describe("Buzzer Activity authorization and privacy", () => {
     const oldSessionRead = await test.server.request(test.teacher, "/current");
     expect(oldSessionRead.status).toBe(409);
     expect((await test.server.request(replacementTeacher, "/current")).status).toBe(200);
+    const beforeRevokedSelection = await test.workspace.store.readAggregate();
+    const revokedSelection = await test.server.request(test.teacher, "/current/rounds", {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: startedView.activity!.id,
+        expectedPhaseRevision: startedView.activity!.phaseRevision,
+        questionNumbers: ["2"], durationMinutes: 1,
+      }),
+    });
+    expect(revokedSelection.status).toBe(409);
+    expect(await test.workspace.store.readAggregate()).toEqual(beforeRevokedSelection);
+
+    test.sessions.revoke(test.g01.session.sessionId);
+    const beforeRevokedSubmission = await test.workspace.store.readAggregate();
+    const revokedSubmission = await test.server.request(test.g01, `/current/rounds/${startedView.activity!.currentRoundId}/submissions`, {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: startedView.activity!.id, operationId: "revoked-student-session",
+        answers: [{ questionNumber: "1", answer: "不可保存的答案" }],
+      }),
+    });
+    expect(revokedSubmission.status).toBe(401);
+    expect(await test.workspace.store.readAggregate()).toEqual(beforeRevokedSubmission);
+  });
+
+  it("rejects expired teacher selection and student submission without changing activity state", async () => {
+    const test = await setup();
+    const current = await (await test.server.request(test.teacher, "/current")).json() as TeacherEnvelope;
+    const beforeSelection = await test.workspace.store.readAggregate();
+    test.teacher.session.expiresAt = Date.now() - 1;
+    const expiredSelection = await test.server.request(test.teacher, "/current/rounds", {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: current.activity!.id,
+        expectedPhaseRevision: current.activity!.phaseRevision,
+        questionNumbers: ["1"], durationMinutes: 1,
+      }),
+    });
+    expect(expiredSelection.status).toBe(401);
+    expect(await test.workspace.store.readAggregate()).toEqual(beforeSelection);
+
+    const replacementTeacher = createActivityTestPrincipal(test.sessions, "teacher", null, "T001");
+    const started = await test.server.request(replacementTeacher, "/current/rounds", {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: current.activity!.id,
+        expectedPhaseRevision: current.activity!.phaseRevision,
+        questionNumbers: ["1"], durationMinutes: 1,
+      }),
+    });
+    expect(started.status).toBe(200);
+    const startedView = await started.json() as TeacherEnvelope;
+    const beforeSubmission = await test.workspace.store.readAggregate();
+    test.g01.session.expiresAt = Date.now() - 1;
+    const expiredSubmission = await test.server.request(test.g01, `/current/rounds/${startedView.activity!.currentRoundId}/submissions`, {
+      method: "POST",
+      body: JSON.stringify({
+        activityId: startedView.activity!.id, operationId: "expired-student-session",
+        answers: [{ questionNumber: "1", answer: "不可保存的答案" }],
+      }),
+    });
+    expect(expiredSubmission.status).toBe(401);
+    expect(await test.workspace.store.readAggregate()).toEqual(beforeSubmission);
   });
 
   it("publishes only activity ID and revision hints and never logs sentinel answers", async () => {

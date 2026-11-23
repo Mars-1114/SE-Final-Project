@@ -3,7 +3,7 @@ import { randomBytes } from "node:crypto";
 import { mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { validWorkbook, createGuidedNotesHarness } from "./guided-notes-harness.js";
-import { buildSheetsApiWorkbook, stringCell } from "../unit/server/guided-notes-fixtures.js";
+import { buildQuestionGroupSampleWorkbook, buildSheetsApiWorkbook, stringCell } from "../unit/server/guided-notes-fixtures.js";
 import { EncryptedGuidedNotesStore } from "../../src/server/guided-notes/encrypted-guided-notes-store.js";
 import type { CurrentGuidedNotesState, CurrentGuidedNotesStore } from "../../src/server/guided-notes/encrypted-guided-notes-store.js";
 import { ImportPreviewRegistry } from "../../src/server/guided-notes/import-preview-registry.js";
@@ -77,6 +77,36 @@ const existingState: CurrentGuidedNotesState = {
 };
 
 describe("Guided Notes import API", () => {
+  it("imports grouped and standalone questions, exposes membership, and rejects a malformed replacement atomically", async () => {
+    const workbook = buildQuestionGroupSampleWorkbook();
+    const before = structuredClone(workbook);
+    const harness = await setup({ workbook });
+    const flow = await flowAndState(harness);
+    const previewResponse = await validate(harness, flow.flowId, flow.state.revision);
+    expect(previewResponse.status).toBe(200);
+    const preview = await previewResponse.json() as { previewId: string; questionCount: number };
+    expect(preview.questionCount).toBe(6);
+    const confirmed = await harness.request(`/import-previews/${preview.previewId}/confirm`, {
+      method: "POST", body: JSON.stringify({ name: "混合題組教材" }),
+    });
+    expect(confirmed.status).toBe(200);
+    const imported = await confirmed.json() as { currentNote: { questions: Array<{ number: string; groupNumber: string | null }> } };
+    expect(imported.currentNote.questions.map(({ number, groupNumber }) => [number, groupNumber])).toEqual([
+      ["1", "1"], ["2", "1"], ["3", "2"], ["4", "2"], ["5", null], ["6", null],
+    ]);
+    expect(workbook).toEqual(before);
+
+    const invalid = buildSheetsApiWorkbook([
+      stringCell("單題組", 2, 3, "$G9_Q9_只有一題$"),
+      stringCell("作答區", 4, 0, "$A9$"),
+    ]);
+    harness.setWorkbook(invalid);
+    const nextFlow = await flowAndState(harness, 2);
+    const rejected = await validate(harness, nextFlow.flowId, nextFlow.state.revision);
+    expect(rejected.status).toBe(422);
+    expect(await (await harness.request("/current")).json()).toEqual(imported);
+  });
+
   it("stores the exact validated snapshot, replaces the singleton, and preserves it on invalid reimport", async () => {
     const harness = await setup({ workbook: validWorkbook("來源一", "驗證時的題目") });
     const first = await flowAndState(harness);

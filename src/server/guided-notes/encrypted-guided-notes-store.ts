@@ -24,6 +24,8 @@ export interface GuidedNotesAnswerAreaRecord {
 export interface GuidedNotesQuestionRecord {
   number: string;
   text: string;
+  /** Missing or null in pre-group records means this question is standalone. */
+  groupNumber?: string | null;
   questionLocation: GuidedNotesSourceLocation;
   answerArea: GuidedNotesAnswerAreaRecord;
 }
@@ -165,22 +167,22 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
       ]).toString("utf8");
       const parsed: unknown = JSON.parse(plaintext);
       if (envelope.formatVersion === 1 && isCurrentGuidedNotesState(parsed)) {
-        return {
+        return normalizeClassroomAggregate({
           formatVersion: 3,
           classroomRevision: `legacy-${parsed.revision}`,
           guidedNotesState: parsed,
           currentActivityId: null,
           activities: [],
           pendingExports: [],
-        };
+        });
       }
       if (envelope.formatVersion === 2 && isClassroomAggregateV2(parsed)) {
-        return migrateVersion2Aggregate(parsed);
+        return normalizeClassroomAggregate(migrateVersion2Aggregate(parsed));
       }
       if (envelope.formatVersion !== 3 || !isClassroomAggregate(parsed)) {
         throw new GuidedNotesStorageError();
       }
-      return parsed;
+      return normalizeClassroomAggregate(parsed);
     } catch {
       throw new GuidedNotesStorageError();
     }
@@ -188,6 +190,7 @@ export class EncryptedGuidedNotesStore implements CurrentGuidedNotesStore {
 
   private async saveAggregateUnlocked(aggregate: ClassroomAggregate): Promise<void> {
     if (!isClassroomAggregate(aggregate)) throw new GuidedNotesStorageError();
+    aggregate = normalizeClassroomAggregate(aggregate);
     const key = this.getKey();
     const iv = randomBytes(12);
     const cipher = createCipheriv("aes-256-gcm", key, iv);
@@ -419,15 +422,47 @@ function isCurrentGuidedNotesRecord(value: unknown): value is CurrentGuidedNotes
   ) return false;
 
   const seen = new Set<string>();
-  return value.questions.every((question: unknown) => {
+  const groupCounts = new Map<string, number>();
+  const validQuestions = value.questions.every((question: unknown) => {
     if (!isRecord(question) || !isCanonicalQuestionNumber(question.number)) return false;
+    if (question.groupNumber !== undefined && question.groupNumber !== null && !isCanonicalQuestionNumber(question.groupNumber)) return false;
     if (typeof question.text !== "string" || !isSourceLocation(question.questionLocation)) return false;
     if (!isRecord(question.answerArea) || question.answerArea.questionNumber !== question.number) return false;
     if (!isSourceLocation(question.answerArea.location)) return false;
     if (seen.has(question.number)) return false;
     seen.add(question.number);
+    if (typeof question.groupNumber === "string") {
+      groupCounts.set(question.groupNumber, (groupCounts.get(question.groupNumber) ?? 0) + 1);
+    }
     return true;
   });
+  return validQuestions && [...groupCounts.values()].every((count) => count >= 2);
+}
+
+function normalizeClassroomAggregate(aggregate: ClassroomAggregate): ClassroomAggregate {
+  return {
+    ...aggregate,
+    guidedNotesState: {
+      ...aggregate.guidedNotesState,
+      currentNote: aggregate.guidedNotesState.currentNote ? {
+        ...aggregate.guidedNotesState.currentNote,
+        questions: aggregate.guidedNotesState.currentNote.questions.map((question) => ({
+          ...question,
+          groupNumber: question.groupNumber ?? null,
+        })),
+      } : null,
+    },
+    activities: aggregate.activities.map((activity) => {
+      if (!isBuzzerActivityRecord(activity)) return activity;
+      return {
+        ...activity,
+        questionSnapshot: activity.questionSnapshot.map((question) => ({
+          ...question,
+          groupNumber: question.groupNumber ?? null,
+        })),
+      };
+    }),
+  };
 }
 
 function isCanonicalQuestionNumber(value: unknown): value is string {

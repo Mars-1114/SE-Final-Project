@@ -15,6 +15,7 @@ export function makeGuidedNotesFixture(questionCount = 3): CurrentGuidedNotesRec
       return {
         number,
         text: `合成題目 ${number}`,
+        groupNumber: null,
         questionLocation: { worksheetTitle: "合成工作表", cellAddress: `A${index + 1}` },
         answerArea: {
           questionNumber: number,
@@ -22,6 +23,18 @@ export function makeGuidedNotesFixture(questionCount = 3): CurrentGuidedNotesRec
         },
       };
     }),
+  };
+}
+
+export function makeQuestionGroupsGuidedNotesFixture(): CurrentGuidedNotesRecord {
+  const note = makeGuidedNotesFixture(6);
+  return {
+    ...note,
+    questions: note.questions.map((question) => ({
+      ...question,
+      ...(question.number === "1" || question.number === "2" ? { groupNumber: "1" } : {}),
+      ...(question.number === "3" || question.number === "4" ? { groupNumber: "2" } : {}),
+    })),
   };
 }
 
@@ -36,6 +49,7 @@ export function makeActivityFixture(note: CurrentGuidedNotesRecord = makeGuidedN
       questionNumber: question.number,
       text: question.text,
       displayOrder: index + 1,
+      groupNumber: question.groupNumber ?? null,
     })),
     usedQuestionNumbers: [],
     phase: "preparing" as const,
@@ -66,6 +80,20 @@ export function makeActivityFixture(note: CurrentGuidedNotesRecord = makeGuidedN
       lastExportedValues: {},
     },
     rounds: [],
+  };
+}
+
+export function makeQuestionGroupsActivityFixture(): BuzzerActivityRecord {
+  const note = makeQuestionGroupsGuidedNotesFixture();
+  return makeActivityFixture(note);
+}
+
+/** A pre-feature activity snapshot with omitted group metadata. */
+export function makeLegacySingleQuestionActivityFixture(): BuzzerActivityRecord {
+  const activity = makeActivityFixture(makeGuidedNotesFixture(3));
+  return {
+    ...activity,
+    questionSnapshot: activity.questionSnapshot.map(({ groupNumber: _groupNumber, ...question }) => question),
   };
 }
 

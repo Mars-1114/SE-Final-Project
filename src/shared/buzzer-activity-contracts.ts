@@ -39,6 +39,7 @@ export interface ActivityQuestionDto {
   questionNumber: string;
   text: string;
   displayOrder: number;
+  groupNumber: string | null;
 }
 
 export interface BuzzerClockDto {

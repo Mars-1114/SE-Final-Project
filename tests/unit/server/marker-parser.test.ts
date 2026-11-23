@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { buildSheetsApiWorkbook, formulaCell, stringCell } from "./guided-notes-fixtures.js";
+import {
+  buildQuestionGroupSampleWorkbook,
+  buildSheetsApiWorkbook,
+  formulaCell,
+  malformedQuestionGroupMarkers,
+  questionGroupSampleCells,
+  stringCell,
+} from "./guided-notes-fixtures.js";
 import { parseGuidedNotesWorkbook } from "../../../src/server/guided-notes/marker-parser.js";
 
 describe("parseGuidedNotesWorkbook", () => {
@@ -181,5 +188,73 @@ describe("parseGuidedNotesWorkbook", () => {
       expect(result.questions[0]?.questionLocation.cellAddress).toBe("Z13");
       expect(result.questions[0]?.answerArea.location.cellAddress).toBe("Z16");
     }
+  });
+
+  it("parses the six-question mixed sample and keeps nonadjacent groups distinct", () => {
+    const result = parseGuidedNotesWorkbook(buildQuestionGroupSampleWorkbook());
+
+    expect(result.valid).toBe(true);
+    if (!result.valid) return;
+    expect(result.questions).toHaveLength(6);
+    expect(result.questions.map(({ number, groupNumber, answerArea }) => [number, groupNumber, answerArea.questionNumber])).toEqual([
+      ["1", "1", "1"], ["2", "1", "2"], ["3", "2", "3"],
+      ["4", "2", "4"], ["5", null, "5"], ["6", null, "6"],
+    ]);
+    expect(result.questions[0]?.questionLocation).toMatchObject({ worksheetTitle: "內容甲", cellAddress: "B2" });
+    expect(result.questions[1]?.questionLocation).toMatchObject({ worksheetTitle: "內容甲", cellAddress: "D9" });
+  });
+
+  it.each([
+    ["group/single question-number collision", ["$G1_Q1_組題一$", "$G1_Q2_組題二$", "$Q1_同號單題$"], ["$A1$", "$A2$"]],
+    ["duplicate question number inside a group", ["$G1_Q1_組題一$", "$G1_Q1_組題一重複$"] , ["$A1$"]],
+  ])("rejects %s without producing partial questions", (_label, questionMarkers, answerMarkers) => {
+    const questions = questionMarkers.map((marker, index) => stringCell("題目", index, 0, marker));
+    const answers = answerMarkers.map((marker, index) => stringCell("作答", index, 0, marker));
+    const result = parseGuidedNotesWorkbook(buildSheetsApiWorkbook([...questions, ...answers]));
+    expect(result.valid).toBe(false);
+  });
+
+  it.each([
+    malformedQuestionGroupMarkers.leadingZeroGroup,
+    malformedQuestionGroupMarkers.zeroQuestion,
+    malformedQuestionGroupMarkers.malformedSeparators,
+    malformedQuestionGroupMarkers.missingClose,
+    malformedQuestionGroupMarkers.emptyText,
+    "$G0_Q1_零號題組$",
+    "$G1_Q01_題號前置零$",
+    "$Gabc_Q2_非數字題組$",
+  ])("rejects malformed group marker %s at its actual cell", (marker) => {
+    const result = parseGuidedNotesWorkbook(buildSheetsApiWorkbook([
+      stringCell("題組格式", 12, 5, marker),
+      stringCell("作答區", 0, 0, "$A1$"),
+      stringCell("作答區", 1, 0, "$A2$"),
+    ]));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.errors.some((error) => error.worksheetTitle === "題組格式" && error.cellAddress === "F13")).toBe(true);
+  });
+
+  it("rejects a one-member group and points to the group marker", () => {
+    const result = parseGuidedNotesWorkbook(buildSheetsApiWorkbook([
+      stringCell("單題組", 4, 1, malformedQuestionGroupMarkers.singleMember),
+      stringCell("答案", 4, 2, "$A9$"),
+    ]));
+    expect(result.valid).toBe(false);
+    if (!result.valid) expect(result.errors).toContainEqual(expect.objectContaining({ worksheetTitle: "單題組", cellAddress: "B5" }));
+  });
+
+  it("rejects missing, orphaned, and duplicate answer areas for grouped questions", () => {
+    const cases = [
+      [stringCell("題目", 0, 0, "$G3_Q1_第一題$"), stringCell("題目", 1, 0, "$G3_Q2_第二題$")],
+      [stringCell("題目", 0, 0, "$G3_Q1_第一題$"), stringCell("題目", 1, 0, "$G3_Q2_第二題$"), stringCell("答案", 1, 1, "$A1$"), stringCell("答案", 2, 1, "$A2$"), stringCell("答案", 3, 1, "$A3$")],
+      [stringCell("題目", 0, 0, "$G3_Q1_第一題$"), stringCell("題目", 1, 0, "$G3_Q2_第二題$"), stringCell("答案", 1, 1, "$A1$"), stringCell("答案", 2, 1, "$A1$")],
+    ];
+    for (const cells of cases) expect(parseGuidedNotesWorkbook(buildSheetsApiWorkbook(cells)).valid).toBe(false);
+  });
+
+  it("retains ordinary worksheet content and pairs group answers only by globally unique number", () => {
+    const cells = questionGroupSampleCells();
+    cells.push(stringCell("一般說明", 20, 0, "題組 1 與題組 2 依題組號分組，不是標記。"));
+    const result = parseGuidedNotesWorkbook(buildSheetsApiWorkbook(cells));
+    expect(result.valid).toBe(true);
   });
 });

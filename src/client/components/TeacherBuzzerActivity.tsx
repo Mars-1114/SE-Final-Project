@@ -324,6 +324,9 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
   const inspectQuestion = activity?.phase === "preparing"
     ? activity.questions.find((question) => question.questionNumber === inspectedQuestionNumber) ?? activity.questions.find((question) => !question.used) ?? activity.questions[0] ?? null
     : null;
+  const inspectedSelectionUnit = questionSelectionUnits.find((unit) =>
+    unit.questions.some((question) => question.questionNumber === inspectQuestion?.questionNumber),
+  );
   const inspectedRoundQuestion = roundQuestions.find((entry) => entry.key === inspectedQuestionNumber)
     ?? roundQuestions.find((entry) => entry.round.id === activity?.currentRoundId)
     ?? roundQuestions[0]
@@ -420,9 +423,20 @@ export default function TeacherBuzzerActivity({ activity, pageId, recovering, re
         </nav>
         <section className="layout-scroll-region min-h-0 overflow-y-auto overscroll-auto rounded-xl border border-[#edf0eb] p-3 sm:p-4" aria-label="題目內容與答案明細" role="region" tabIndex={0}>
           {activity.phase === "preparing" ? (
-            inspectQuestion ? <article>
-              <h3 className="font-bold text-[#315c4b]">第 {inspectQuestion.questionNumber} 題</h3>
-              <p className="mt-3 whitespace-pre-wrap break-words text-sm leading-6 text-[#31443a]">{inspectQuestion.text}</p>
+            inspectQuestion && inspectedSelectionUnit ? <article>
+              <h3 className="font-bold text-[#315c4b]">
+                {inspectedSelectionUnit.groupNumber === null
+                  ? `第 ${inspectQuestion.questionNumber} 題`
+                  : `題組 ${inspectedSelectionUnit.groupNumber}（${inspectedSelectionUnit.questions.length} 題）`}
+              </h3>
+              <ol className="mt-3 space-y-4">
+                {inspectedSelectionUnit.questions.map((question) => (
+                  <li key={question.questionNumber}>
+                    <h4 className="text-sm font-semibold text-[#52665a]">第 {question.questionNumber} 題</h4>
+                    <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-6 text-[#31443a]">{question.text}</p>
+                  </li>
+                ))}
+              </ol>
             </article> : <p className="text-sm text-[#65736b]">目前沒有題目可預覽。</p>
           ) : inspectedRoundQuestion ? (
             <>

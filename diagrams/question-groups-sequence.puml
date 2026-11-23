@@ -15,19 +15,19 @@ Notes -> Parser : 讀取題目及填答標記
 Parser --> Notes : 題目、題組關係、填答區或定位錯誤
 Notes --> TeacherUI : 顯示有效題目與題組
 
-Teacher -> TeacherUI : 選取題組 1 與單題 5，開始一輪
+Teacher -> TeacherUI : 選取題組 1、題組 2 與單題 5，開始一輪
 TeacherUI -> Activity : 確認所選題目單位
-Activity -> Activity : 展開所有題組成員並驗證可用狀態
+Activity -> Activity : 驗證完整選取及可用狀態，依活動快照保存回合題目順序
 Activity --> TeacherUI : 顯示完整題組及單題
 Activity --> StudentUI : 同步本輪題目
 
-Student -> StudentUI : 填寫題組 1、部分題組 2 與單題 5
+Student -> StudentUI : 填寫題組 1、題組 2 與單題 5
 Student -> StudentUI : 一次送出已填答案
-StudentUI -> Activity : 送出完整題組 1、部分題組 2、單題 5
-Activity -> Activity : 逐單位驗證每組全部成員及單題
-alt 題組 1 與單題有效；題組 2 不完整
-  Activity -> Activity : 同次保存題組 1 及單題 5
-  Activity --> StudentUI : 接受有效項目；指出題組 2 缺漏題號
+StudentUI -> Activity : 送出已填的題組 1、題組 2 與單題 5 答案
+Activity -> Activity : 檢查請求與回合，依快照分組後驗證答案
+alt 題組 1 與單題有效，題組 2 漏填或含超長答案
+  Activity -> Activity : 依固定回合順序計算順位，同次保存題組 1 及單題 5
+  Activity --> StudentUI : 接受有效項目，回報題組 2 待修正題號及原因
 else 各已嘗試單位皆有效
   Activity -> Activity : 保存全部有效題組及單題答案
   Activity --> StudentUI : 顯示各題提交狀態
@@ -36,22 +36,22 @@ else 活動不可作答或保存失敗
 end
 
 Student -> StudentUI : 收回題組 1
-StudentUI -> Activity : 指定題組 1 的一個代表題號
+StudentUI -> Activity : 以任一成員題號指定題組 1
 Activity -> Activity : 驗證整組可收回並更新全部成員
 Activity --> StudentUI : 題組 1 全組答案已收回
-Student -> StudentUI : 填妥並重送題組 1
-StudentUI -> Activity : 送出題組 1 的全部答案
-Activity -> Activity : 以同次新提交時間保存全部成員
-Activity --> StudentUI : 顯示整組送出狀態
+Student -> StudentUI : 填妥題組 1 並按「一次送出」
+StudentUI -> Activity : 送出題組 1 的全部答案與題組 2 原有草稿
+Activity -> Activity : 按各提交單位驗證，以同次新時間保存題組 1 全部成員
+Activity --> StudentUI : 顯示題組 1 已送出並回報題組 2 待修正題號
 
 Teacher -> TeacherUI : 退回題組 1 中的一題
 TeacherUI -> Activity : 依 003 逐題退回並遞補
-Activity --> StudentUI : 同步更新該題結果並鎖定整組收回／重送
+Activity --> StudentUI : 顯示該組別的提交狀態並鎖定整組收回／重送
 Student -> StudentUI : 嘗試收回或重送該題組
 StudentUI -> Activity : 提交整組操作
 Activity --> StudentUI : 拒絕並保留既有逐題結果
 
-opt 學習單未被活動使用且老師刪除題組 2
+opt 整場活動已結束、學習單未被其他活動使用且老師刪除題組 2
   Teacher -> TeacherUI : 選取並確認刪除題組 2
   TeacherUI -> Notes : 提交整組刪除
   Notes -> Notes : 移除全部成員及對應填答區

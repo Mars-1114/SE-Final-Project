@@ -60,6 +60,8 @@ Then test malformed sources: question ID collision between a group and a single,
    - Expected: INVALID_QUESTION_SELECTION; current note and revision are unchanged.
 6. Attempt deletion while an unfinished activity uses the note and while the operation's note revision is stale.
    - Expected: existing 002 in-use/stale protection rejects the operation without mutation.
+7. In a separate worksheet containing only one two-question group, confirm a request to delete that group.
+   - Expected: refusal explains how to delete the whole worksheet. Both questions, their answer areas and the worksheet revision are preserved.
 
 ## Student Batch and Group Lifecycle
 
@@ -74,13 +76,28 @@ Run each numbered case with a fresh activity/round or an isolated student-group 
 3. Leave Group 1 entirely blank and submit a valid single.
    - Expected: the untouched group is skipped and the single is accepted.
 4. With every Group 1 answer submitted, recall Group 1 once.
-   - Expected: every member leaves its per-question ranking and count together. Recall using only one member must never recall only that member.
+   - Expected: every member leaves its per-question ranking and count together. Verify both answers have left the per-question ranking, teacher submission count and answer-rate numerator. Either member number can select the whole group.
 5. Fill and resubmit all Group 1 answers.
-   - Expected: the complete group is accepted with one new receive time and normal display-order ranking.
+   - Expected: the complete group is accepted with one new receive time and ranking in the stored round order.
 6. Have the teacher return question 2 in Group 1, then try to recall or resubmit Group 1 from that student group.
    - Expected: both group actions are rejected; question 2 keeps its returned/refilled result and other member records are not partially changed. Other student groups remain independent.
 7. Repeat submission at the deadline and in competition with teacher pause/end using 003's receive-time arbitration.
    - Expected: each attempted group is accepted or rejected as a whole; no member commits partially.
+
+8. Give team B two wins in an earlier round of the same activity. Return to preparation and select the group containing questions 1 and 3 before single question 2. Start the new round and verify that the stored order follows the activity snapshot as 1, 2, 3. Have team B submit question 2 first. Team A starts with zero wins and submits valid answers to all three in one batch, in the order 1, 3, 2.
+   - Expected: Team A wins question 1. When question 2 is processed, team A has one win against team B's snapshot of two, so team A takes question 2. Question 3 is processed last. Check rankings using the teacher view or stored state.
+9. Inspect student responses and views during preparation, rushing, pause, round results and activity results.
+   - Expected: No student rank data is returned or displayed. Published winners, own answer state and other visibility rules remain as defined by 003.
+
+10. Start a fresh round with two complete two-question groups and a standalone question. In one group, enter an answer of 2,001 Unicode code points and a valid answer for its other member. Fill the second group and standalone question with valid answers. Use “一次送出” in the student UI, then repeat through the existing submission endpoint in an isolated fixture.
+   - Expected: the overlength group saves no answers, its receipt identifies the invalid question and reason, and the UI retains both drafts. The valid group and standalone question are accepted in the same batch. Confirm there is no separate group submit button and the standalone question still has “送出本題”. A standalone-only batch retains its existing validation behavior.
+
+## SC-005 Manual Timing
+
+Use a fresh round and a synthetic worksheet containing one two-question group and one single question. Use a round duration longer than two minutes and short prompts with known answers. Record each elapsed time, the limit and pass/fail in `implementation-report.md`.
+
+1. Teacher, TC-03: Start the timer when the preparation screen is ready with nothing selected. Select the two-question group and the single, then start the round. Stop when the teacher screen shows that rushing has begun. Pass at 30 seconds or less.
+2. Student, TC-05: Start the timer when the two blank group answer fields are available. Fill both and send once. Stop when the student screen confirms both answers were accepted. Pass at 120 seconds or less.
 
 ## Browser Acceptance
 
@@ -96,4 +113,4 @@ Expected: no page-level horizontal or vertical scroll; all content and controls 
 
 ## Reporting
 
-Implementation completion records the exact command result for typecheck, test:run and build, reports any manual browser cases that could not run, and maps each result to the feature test case IDs in spec.md. No product test result is claimed by this plan.
+Implementation completion records the exact command result for typecheck, test:run and build, records the timed and viewport checks and explains any manual cases that could not run, and maps each result to the feature test case IDs in spec.md. No product test result is claimed by this plan.

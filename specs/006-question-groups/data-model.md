@@ -44,7 +44,8 @@ Round selection 依 ActivityQuestion snapshot 驗證，不讀取可能已變更�
 顯示與排序：
 
 - 教師選題：以最早成員 displayOrder 決定題組作為單一選取項的位置。
-- 組內題目及學生作答：沿用各題 displayOrder。
+- 題組區塊：組內依各題 displayOrder 排列。學生介面可集中呈現同組題目。
+- 逐題順位：含題組的回合依活動快照 `displayOrder` 保存所選題目至 `round.questionNumbers`，之後按這份固定清單逐題更新。畫面分組、勾選次序與答案陣列次序均不影響此順序。純單題回合沿用現有保存順序。
 - 單題仍作為獨立選取與作答單位。
 
 ### BuzzerRound
@@ -56,8 +57,8 @@ Round selection 依 ActivityQuestion snapshot 驗證，不讀取可能已變更�
 沿用 003 的一次「一次送出」操作紀錄，包括 operationId、groupCode、roundId、receivedAt、receiveSequence、requestFingerprint、questionNumbers 及逐題 result。驗證結果按照題組／單題分單位回報：
 
 - 題組任一非空答案代表學生已嘗試該組；題組全部答案通過欄位規則且皆可提交時，該組所有成員才能被接受。
-- 題組全空白且未個別送出的情況略過，不建立空答案。
-- 不完整或不合法題組回報整組成員的拒絕結果及缺漏／錯誤題號，該組不增加提交紀錄；同一批其他有效單題或完整題組仍可接受。
+- 題組提交與重送均使用「一次送出」。題組全部成員空白時略過，不建立空答案。
+- 含已填題組的批次依活動快照分成題組或單題提交單位，再檢查欄位長度及完整性。不完整或含超長答案的題組回報整組拒絕及待修正題號，不增加該組提交紀錄。同批其他符合條件的單位仍可接受。
 - 每個已接受成員答案使用同一操作 id、接收時間及接收 sequence；不同題目的順位仍依 round 顯示順序計算。
 - 同一操作 id 與相同 request fingerprint 的重播沿用既有 idempotency receipt；同 id 不同內容沿用既有衝突拒絕規則。
 
@@ -67,8 +68,8 @@ Round selection 依 ActivityQuestion snapshot 驗證，不讀取可能已變更�
 
 | 狀態／操作 | 題組規則 |
 | --- | --- |
-| Initial submit | 所有成員答案一次驗證及保存；其中任何成員不合格則該組不新增任何 submission。 |
-| Recall | 只在本輪搶答中，且該學生組別的全部成員目前答案均為 submitted、沒有成員被教師退回時可用。以一個成員題號指定該組；接受後所有成員同步改為 recalled 並退出各題順位／計數。 |
+| Initial submit | 透過「一次送出」一次驗證及保存所有成員答案；其中任何成員不合格則該組不新增任何 submission。 |
+| Recall | 只在本輪搶答中，且該學生組別的全部成員目前答案均為 submitted、沒有成員被教師退回時可用。成員題號只用來指定該題組。接受後所有成員同步改為 recalled 並退出各題順位及計數。 |
 | Resubmit | 必須在一次提交中帶上全部成員；全部使用同次新提交時間。任一成員不合格時該組不新增任何答案。 |
 | Teacher return | 老師仍只退回指定 questionNumber，該題依 003 規則遞補；其他成員答案及結果維持原狀。 |
 | Group locked | 只要該學生組別任一成員的最新提交為 returned，即不可再收回或重送該題組。其他學生組別與該題組不受此鎖定影響。 |

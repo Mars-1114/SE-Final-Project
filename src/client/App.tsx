@@ -144,7 +144,11 @@ export default function App() {
   const isAuthenticated = view.kind === "authenticated";
 
   return (
+<<<<<<< HEAD
     <main className="relative h-dvh min-h-0 min-w-0 overflow-hidden bg-[#f4f0e8] px-4 py-3 text-[#20312e] sm:px-8 sm:py-4 lg:py-5">
+=======
+    <main className="relative h-dvh min-h-0 min-w-0 overflow-hidden bg-[#f4f0e8] px-3 py-3 text-[#20312e] sm:px-8 sm:py-4 lg:py-5">
+>>>>>>> 3aa4a40261ee5a124fd43a41317f0b5585f40a19
       <div aria-hidden="true" className="pointer-events-none absolute -right-24 -top-28 h-80 w-80 rounded-full bg-[#dfe9df] blur-3xl" />
       <div aria-hidden="true" className="pointer-events-none absolute -bottom-32 -left-20 h-96 w-96 rounded-full bg-[#f0dfcb] blur-3xl" />
 
@@ -173,8 +177,13 @@ export default function App() {
             role="region"
             tabIndex={0}
           >
+<<<<<<< HEAD
             <div className={`${isAuthenticated ? "h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch" : "my-auto lg:grid-cols-2 lg:items-stretch lg:gap-12"} grid min-w-0 grid-cols-1 gap-6 py-2`}>
               <section className={`${isAuthenticated ? "h-full min-h-0 max-w-none" : "max-w-xl lg:flex lg:flex-col"} mx-auto w-full`}>
+=======
+            <div className={`${isAuthenticated ? "h-full min-h-0 grid-rows-[minmax(0,1fr)] items-stretch" : "my-auto items-center"} grid min-w-0 grid-cols-1 gap-6 py-3 sm:gap-8`}>
+              <section className={`${isAuthenticated ? "h-full min-h-0" : ""} mx-auto w-full ${isAuthenticated ? "max-w-none" : "max-w-3xl"}`}>
+>>>>>>> 3aa4a40261ee5a124fd43a41317f0b5585f40a19
                 {view.kind === "checking" ? (
                   <div role="status" className="rounded-[28px] border border-[#e3e8e0] bg-white p-10 text-center shadow-[0_18px_55px_rgba(39,59,48,0.08)]">
                     <div className="mx-auto mb-4 h-9 w-9 animate-spin rounded-full border-4 border-[#dce6de] border-t-[#315c4b]" />
@@ -219,8 +228,13 @@ export default function App() {
               </section>
 
               {!isAuthenticated ? (
+<<<<<<< HEAD
                 <aside className="mx-auto w-full max-w-xl lg:h-full">
                   <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)] lg:h-full">
+=======
+                <aside className="mx-auto w-full max-w-3xl">
+                  <div className="relative overflow-hidden rounded-[30px] bg-[#244c3c] p-9 text-white shadow-[0_24px_70px_rgba(29,62,47,0.24)]">
+>>>>>>> 3aa4a40261ee5a124fd43a41317f0b5585f40a19
                     <div aria-hidden="true" className="absolute -right-14 -top-16 h-52 w-52 rounded-full border border-white/10" />
                     <div aria-hidden="true" className="absolute -right-2 -top-4 h-28 w-28 rounded-full border border-white/10" />
                     <div className="relative">
@@ -230,17 +244,17 @@ export default function App() {
                         登入後會依照預先設定的身分與組別進入對應空間，讓課堂活動順利開始。
                       </p>
                       <div className="mt-9 space-y-3">
-                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <div className="flex min-w-0 items-center gap-3 rounded-2xl bg-white/10 p-4">
                           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">01</span>
-                          <span className="text-sm font-semibold">使用課堂帳號登入</span>
+                          <span className="min-w-0 break-words text-sm font-semibold">使用課堂帳號登入</span>
                         </div>
-                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <div className="flex min-w-0 items-center gap-3 rounded-2xl bg-white/10 p-4">
                           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">02</span>
-                          <span className="text-sm font-semibold">系統辨識身分與組別</span>
+                          <span className="min-w-0 break-words text-sm font-semibold">系統辨識身分與組別</span>
                         </div>
-                        <div className="flex items-center gap-3 rounded-2xl bg-white/10 p-4">
+                        <div className="flex min-w-0 items-center gap-3 rounded-2xl bg-white/10 p-4">
                           <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-white/10 text-sm font-bold">03</span>
-                          <span className="text-sm font-semibold">安全返回你的課堂介面</span>
+                          <span className="min-w-0 break-words text-sm font-semibold">安全返回你的課堂介面</span>
                         </div>
                       </div>
                     </div>
